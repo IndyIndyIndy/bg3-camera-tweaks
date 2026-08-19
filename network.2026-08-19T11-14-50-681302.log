@@ -1,0 +1,19 @@
+[19-08-2026 09:14:50:000][/Users/jenkins/Jenkins/workspace/Repo/FW4/Release/Stable/LSProjects/Apps/Gustav/Code/EoCServer/Server/GameStateMachine.cpp 65 SetTargetState]: esv::GameStateQueued: Uninitialized
+
+[19-08-2026 09:14:50:000][/Users/jenkins/Jenkins/workspace/Repo/FW4/Release/Stable/LSProjects/Apps/Gustav/Code/EoCServer/Server/GameStateMachine.cpp 84 Update]: SERVER STATE SWAP - from: Unknown, to: Uninitialized
+
+[19-08-2026 09:14:51:000][/Users/jenkins/Jenkins/workspace/Repo/FW4/Release/Stable/LSProjects/Apps/Gustav/Code/EoCClient/Client/GameStateMachine.cpp 130 SetTargetState]: ecl::GameStateQueued: InitMenu
+[19-08-2026 09:14:51:000][/Users/jenkins/Jenkins/workspace/Repo/FW4/Release/Stable/LSProjects/Apps/Gustav/Code/EoCClient/Client/GameStateMachine.cpp 130 SetTargetState]: ecl::GameStateQueued: StartLoading
+[19-08-2026 09:14:51:000][/Users/jenkins/Jenkins/workspace/Repo/FW4/Release/Stable/LSProjects/Apps/Gustav/Code/EoCClient/Client/GameStateMachine.cpp 130 SetTargetState]: ecl::GameStateQueued: Init
+[19-08-2026 09:14:51:000][/Users/jenkins/Jenkins/workspace/Repo/FW4/Release/Stable/LSProjects/Apps/Gustav/Code/EoCClient/Client/GameStateMachine.cpp 130 SetTargetState]: ecl::GameStateQueued: LoadModule
+[19-08-2026 09:14:51:000][/Users/jenkins/Jenkins/workspace/Repo/FW4/Release/Stable/LSProjects/Apps/Gustav/Code/EoCClient/Client/GameStateMachine.cpp 130 SetTargetState]: ecl::GameStateQueued: LoadMenu
+[19-08-2026 09:14:51:000][/Users/jenkins/Jenkins/workspace/Repo/FW4/Release/Stable/LSProjects/Apps/Gustav/Code/EoCClient/Client/GameStateMachine.cpp 130 SetTargetState]: ecl::GameStateQueued: StopLoading
+[19-08-2026 09:14:51:000][/Users/jenkins/Jenkins/workspace/Repo/FW4/Release/Stable/LSProjects/Apps/Gustav/Code/EoCClient/Client/GameStateMachine.cpp 113 SetTargetStateAfterFade]: ecl::GameStateQueued: Menu after fade: FadeInFadeOut
+[19-08-2026 09:14:51:000][/Users/jenkins/Jenkins/workspace/Repo/FW4/Release/Stable/LSProjects/Apps/Gustav/Code/EoCClient/Client/GameStateMachine.cpp 248 Update]: CLIENT STATE SWAP - from: Unknown, to: InitMenu
+[19-08-2026 09:14:51:000][/Users/jenkins/Jenkins/workspace/Repo/FW4/Release/Stable/LSProjects/Apps/Gustav/Code/EoCClient/Client/GameStateMachine.cpp 248 Update]: CLIENT STATE SWAP - from: InitMenu, to: StartLoading
+[19-08-2026 09:14:51:000][/Users/jenkins/Jenkins/workspace/Repo/FW4/Release/Stable/LSProjects/Apps/Gustav/Code/EoCClient/Client/GameStateMachine.cpp 248 Update]: CLIENT STATE SWAP - from: StartLoading, to: Init
+[19-08-2026 09:14:51:000][/Users/jenkins/Jenkins/workspace/Repo/FW4/Release/Stable/LSProjects/Apps/Gustav/Code/EoCClient/Client/GameStateMachine.cpp 248 Update]: CLIENT STATE SWAP - from: Init, to: LoadModule
+[19-08-2026 09:14:51:000][/Users/jenkins/Jenkins/workspace/Repo/FW4/Release/Stable/LSProjects/Framework/Code/GameNet/PortMapperUPnP.cpp 109 Discover]: [NET] Discovery finished... a UPnP enabled router has been found
+[19-08-2026 09:14:55:000][/Users/jenkins/Jenkins/workspace/Repo/FW4/Release/Stable/LSProjects/Apps/Gustav/Code/EoCClient/Client/GameStateMachine.cpp 248 Update]: CLIENT STATE SWAP - from: LoadModule, to: LoadMenu
+[19-08-2026 09:15:01:000][/Users/jenkins/Jenkins/workspace/Repo/FW4/Release/Stable/LSProjects/Apps/Gustav/Code/EoCClient/Client/GameStateMachine.cpp 248 Update]: CLIENT STATE SWAP - from: LoadMenu, to: StopLoading
+[19-08-2026 09:15:02:000][/Users/jenkins/Jenkins/workspace/Repo/FW4/Release/Stable/LSProjects/Apps/Gustav/Code/EoCClient/Client/GameStateMachine.cpp 248 Update]: CLIENT STATE SWAP - from: StopLoading, to: Menu

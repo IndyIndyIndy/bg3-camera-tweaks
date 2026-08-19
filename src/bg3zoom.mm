@@ -170,18 +170,38 @@ static bool set_field(uintptr_t addr, float value, const char* what, size_t sub_
     return true;
 }
 
-// Whether first-person camera pinning should run. DISABLED: pinning max_zoom to a tiny value
-// defeats BG3's camera-collision (the camera can't push out of the character/geometry) and the
-// screen goes black regardless of the distance value. True first-person needs a different
-// mechanism (place the camera at the head / eye position, bypassing orbit-distance), which is a
-// separate effort. Kept false so the flag can't brick the game; a warning is logged if set.
+// --- first-person pitch drive (controller) --------------------------------------------------
+// The right stick's vertical axis drives camera PITCH instead of zooming. The zoom input event
+// is only the trigger (0x68 = stick up, 0x69 = stick down); on each we nudge g_fp_pitch and write
+// it into the exploration sub-block's pitch curve — the same field unlock_pitch proved steers the
+// live camera — while the input hook suppresses the zoom itself. Combat/dialog use their own
+// sub-blocks, so they stay vanilla automatically (no explicit gating needed).
+static volatile bool  g_fp_active     = false;  // mirrors cfg.first_person (set by the patcher)
+static volatile float g_fp_pitch      = 40.0f;  // current driven pitch, degrees
+static volatile float g_fp_speed      = 1.0f;   // sensitivity (cfg.fp_pitch_speed)
+static volatile bool  g_fp_invert     = false;  // cfg.fp_invert_pitch
+static bool           g_fp_pitch_init = false;  // seed g_fp_pitch from vanilla on first engage
+
+static const float kFpPitchMin  = 10.0f;  // flat / looking toward the horizon (look up)
+static const float kFpPitchMax  = 70.0f;  // steep / top-down (look down)
+static const float kFpPitchStep = 0.6f;   // degrees per unit stick, per input event
+
+// Write a flat (distance-independent) pitch into the exploration camera's pitch curve. Raw,
+// unlogged writes (runs per input event); guarded by a resolved config root.
+static void fp_write_pitch(float pitch) {
+    uintptr_t root = g_config_root;
+    if (!root) return;
+    uintptr_t sub = root + kSubblocks[0];  // exploration (controller free-roam camera)
+    for (size_t j = 0; j < 4; j++) *(float*)(sub + kPitchCurveOff[j]) = pitch;
+    for (size_t j = 0; j < 2; j++) { float* l = (float*)(sub + kPitchFlatLimitOff[j]); if (*l > pitch) *l = pitch; }
+}
+
+// Whether first-person ZOOM-PINNING should run. Kept DISABLED on purpose: pinning max_zoom to a
+// tiny value defeats BG3's camera-collision (camera can't push out of geometry) and the screen
+// goes black. First-person instead keeps the normal zoom range and repurposes the vertical stick
+// to drive pitch (see g_fp_active / on_camera_input); use a low min_zoom for a close view.
 static bool first_person_should_engage(const Config& cfg) {
-    if (cfg.first_person) {
-        static bool warned = false;
-        if (!warned) { warned = true;
-            log_line("NOTE: first_person is not implemented yet (config zoom-pinning goes black — "
-                     "it defeats camera collision). Use a low min_zoom to get as close as possible."); }
-    }
+    (void)cfg;
     return false;
 }
 
@@ -219,6 +239,20 @@ bool apply_value_tweaks(const Config& cfg) {
         g_orig_captured = true;
     }
 
+    // Mirror first-person config into the shared state the input hook reads. Seed the driven pitch
+    // from the vanilla exploration angle on first engage; reset the seed when the flag turns off.
+    g_fp_active = cfg.first_person;
+    g_fp_speed  = fminf(10.0f, fmaxf(0.05f, cfg.fp_pitch_speed));
+    g_fp_invert = cfg.fp_invert_pitch;
+    if (cfg.first_person) {
+        if (!g_fp_pitch_init) {
+            g_fp_pitch = fminf(kFpPitchMax, fmaxf(kFpPitchMin, g_orig[0].pitch[0]));
+            g_fp_pitch_init = true;
+        }
+    } else {
+        g_fp_pitch_init = false;
+    }
+
     float maxTarget   = fminf(200.0f, fmaxf(1.0f, cfg.max_zoom));
     float pitchTarget = fminf(89.0f, fmaxf(1.0f, cfg.pitch_deg));
 
@@ -242,13 +276,17 @@ bool apply_value_tweaks(const Config& cfg) {
                 wrote |= set_field(sub + kMinZoomOff, minTarget, "min zoom", kSubblocks[i]);
         }
 
-        for (size_t j = 0; j < 4; j++) {
-            float t = (cfg.unlock_pitch && !fp) ? pitchTarget : g_orig[i].pitch[j];
-            wrote |= set_field(sub + kPitchCurveOff[j], t, "pitch", kSubblocks[i]);
-        }
-        for (size_t j = 0; j < 2; j++) {
-            float t = (cfg.unlock_pitch && !fp) ? fminf(g_orig[i].plimit[j], pitchTarget) : g_orig[i].plimit[j];
-            wrote |= set_field(sub + kPitchFlatLimitOff[j], t, "pitch limit", kSubblocks[i]);
+        // In first-person the input hook drives the exploration pitch every frame; don't fight it
+        // here (also avoids log spam). Other sub-blocks and the non-FP path stay as before.
+        if (!(g_fp_active && i == 0)) {
+            for (size_t j = 0; j < 4; j++) {
+                float t = (cfg.unlock_pitch && !fp) ? pitchTarget : g_orig[i].pitch[j];
+                wrote |= set_field(sub + kPitchCurveOff[j], t, "pitch", kSubblocks[i]);
+            }
+            for (size_t j = 0; j < 2; j++) {
+                float t = (cfg.unlock_pitch && !fp) ? fminf(g_orig[i].plimit[j], pitchTarget) : g_orig[i].plimit[j];
+                wrote |= set_field(sub + kPitchFlatLimitOff[j], t, "pitch limit", kSubblocks[i]);
+            }
         }
     }
     return wrote;
@@ -389,11 +427,38 @@ extern "C" uint8_t* g_cam_gateway = nullptr;
         "ldr x16, [x16, " gwsym "@PAGEOFF]\n"             \
         "br x16\n"
 
-// Observe: dump the InputEvent words as the user moves the sticks, so we can identify which
-// event id/value is zoom (right-stick-Y) vs rotate (right-stick-X). Throttled to ~5/s.
+// Input hook. In first-person it redirects the right stick's vertical zoom (event 0x68 up /
+// 0x69 down) to camera pitch and suppresses the zoom. Otherwise (or for other events) it just
+// observes — a throttled dump used to identify events while reverse-engineering.
+//   Event layout (reverse-engineered): +0x00 event id, +0x08/+0x0c stick magnitude (duplicated),
+//   +0x14/+0x18 a second magnitude pair. Zoom in/out = 0x68/0x69, yaw left/right = 0x6c/0x6b.
 extern "C" void on_camera_input(void* self, void* entref, void* evt) {
     (void)self; (void)entref;
     if (!evt) return;
+
+    if (g_fp_active) {
+        uint32_t id = 0;
+        if (safe_read((uintptr_t)evt, &id, 4) && (id == 0x68 || id == 0x69)) {
+            float mag = *(float*)((uint8_t*)evt + 0x08);
+            if (!(mag > -4.0f && mag < 4.0f)) mag = 0.0f;
+            float dir = (id == 0x68) ? -1.0f : +1.0f;  // stick up = flatter angle = look up
+            if (g_fp_invert) dir = -dir;
+            g_fp_pitch = fminf(kFpPitchMax, fmaxf(kFpPitchMin,
+                               g_fp_pitch + dir * fabsf(mag) * g_fp_speed * kFpPitchStep));
+            fp_write_pitch(g_fp_pitch);
+            // Suppress the zoom: zero both magnitude pairs in the event before the original runs.
+            *(float*)((uint8_t*)evt + 0x08) = 0.0f;
+            *(float*)((uint8_t*)evt + 0x0c) = 0.0f;
+            *(float*)((uint8_t*)evt + 0x14) = 0.0f;
+            *(float*)((uint8_t*)evt + 0x18) = 0.0f;
+            static int nlog = 0;
+            if ((nlog++ % 20) == 0)
+                log_line("FP pitch=%.1f (id=0x%02x mag=%.2f)", (double)g_fp_pitch, id, (double)fabsf(mag));
+            return;
+        }
+        return;  // in first-person, don't spend cycles on observe logging
+    }
+
     static int n = 0;
     if ((n++ % 8) != 0) return;
     uint32_t w[8];
@@ -494,9 +559,10 @@ static void bg3zoom_init() {
     if (!bg3.valid) { log_line("ERROR: main executable not found."); return; }
     log_line("Host: %s (slide 0x%lx)", bg3.path ? bg3.path : "?", (unsigned long)bg3.slide);
 
-    // Observe-only camera hook (env-gated, first-person RE). Confirms we can hook the camera
-    // update in-process before we drive it.
-    if (getenv("BG3ZOOM_CAMHOOK")) cam_install_detour(kCameraOnInputStatic, cam_entry, &g_cam_gateway);
+    // Camera input hook: drives pitch from the right stick in first-person (or observes, env-gated,
+    // during RE). Installed once at load — enabling first_person needs a game restart.
+    if (cfg.first_person || getenv("BG3ZOOM_CAMHOOK"))
+        cam_install_detour(kCameraOnInputStatic, cam_entry, &g_cam_gateway);
 
     run_patcher();
 }
