@@ -3,3 +3,6 @@ build/
 *.dylib
 *.dSYM/
 .idea/
+
+# built mod package (BG3 Mod Loader)
+bg3zoom.mod
