@@ -146,11 +146,19 @@ Config load_config() {
                 "controller_mode = \"third_person\"\n"
                 "kbm_mode        = \"third_person\"\n"
                 "\n"
-                "# --- normal-mode tweaks (classic zoom/pitch; 0 / false = untouched vanilla) ---\n"
-                "nrm_max_zoom = 0.0\n"    // max zoom-out distance (0 = vanilla; e.g. 30 to see much more)
-                "nrm_min_zoom = 0.0\n"    // min zoom-in distance (0 = vanilla 3.5; lower = closer)
-                "nrm_flatten  = false\n"  // fix a flatter, more horizontal camera angle
-                "nrm_pitch    = 20.0\n"   // that angle in degrees (smaller = flatter); only if nrm_flatten
+                "# --- normal-mode tweaks: classic zoom/pitch for BG3's usual camera. Apply only in\n"
+                "#     'normal' mode. 0 / false = leave that aspect at untouched vanilla. ---\n"
+                "# How far the camera can pull OUT. 0 = vanilla (~12). Higher = see more (e.g. 30).\n"
+                "nrm_max_zoom = 0.0\n"
+                "# Nearest distance you can zoom IN to. 0 = vanilla (3.5). LOWER = deeper (e.g. 0.5 is\n"
+                "# right over the shoulder). Must be below nrm_max_zoom to take effect.\n"
+                "nrm_min_zoom = 0.0\n"
+                "# Fix a flatter, more horizontal camera angle (more horizon) instead of vanilla's\n"
+                "# auto-steepening top-down. false = vanilla angle.\n"
+                "nrm_flatten  = false\n"
+                "# The flattened angle in degrees (only if nrm_flatten = true). Smaller = flatter,\n"
+                "# larger = steeper; vanilla is ~40.\n"
+                "nrm_pitch    = 20.0\n"
                 "\n"
                 "# --- third_person settings ---\n"
                 "tp_min_zoom     = 1.0\n"    // min camera distance

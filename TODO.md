@@ -1,5 +1,6 @@
 # BG3MacCameraTweaks — TODO
 
+im third person und first person mode: wie visieren wir objekte, npcs usw. am besten an? wie interagieren wir mit ihnen?
 
 ## Camera full-parity — bring "Native Camera Tweaks" to macOS (NEXT)
 Extend the config-patcher / hooks to match the most-downloaded camera mod. Each is a small RE
