@@ -29,6 +29,11 @@ Fields within a sub-block:
 
 Config byte `config_root + 0x1362`: nonzero when a **special** camera (dialog/cinematic) is active.
 
+Global byte `0x108b25d70` (static): nonzero = a **controller** is the active input device, zero =
+mouse/keyboard. BG3 flips it live when you switch devices; used to enable first-person per device
+(`first_person_controller` vs `first_person_kbm`). Found in `CalcCamTargetDest` (picks the
+controller vs default camera-height field).
+
 ## First-person (function hooks + engine calls)
 
 Inline arm64 detour (LDR x16,#8 / BR x16 / .quad), pre- or post-update trampolines. Hooked:

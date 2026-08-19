@@ -72,10 +72,11 @@ Every option is documented inline in the file, including the vanilla values. Sum
 First-person keys (controller only; ignored with mouse/keyboard). When `first_person` is on, the
 general zoom/pitch keys above are ignored and the exploration camera uses these instead:
 
-| Option            | Default | What it does                                                                          |
-|-------------------|---------|---------------------------------------------------------------------------------------|
-| `first_person`    | `false` | Startup default for first-person. At runtime, **double-tap R3** toggles it either way. |
-| `fp_min_zoom`     | `0.1`   | Fixed first-person min camera distance (keep > 0).                                    |
+| Option                    | Default | What it does                                                                    |
+|---------------------------|---------|---------------------------------------------------------------------------------|
+| `first_person_controller` | `false` | First-person while a **controller** is the active input. Double-tap R3 toggles it at runtime. (Legacy `first_person` still works as an alias.) |
+| `first_person_kbm`        | `false` | First-person while **mouse/keyboard** is active (see note below).               |
+| `fp_min_zoom`             | `0.1`   | Fixed first-person min camera distance (keep > 0).                              |
 | `fp_max_zoom`     | `1.0`   | Fixed first-person view distance — smaller = closer to true eye level.                |
 | `fp_pitch_speed`  | `1.0`   | Vertical-look (up/down) sensitivity.                                                   |
 | `fp_yaw_speed`    | `1.0`   | Horizontal-look (turn) speed. `1.0` = vanilla, higher = faster.                       |
@@ -83,10 +84,16 @@ general zoom/pitch keys above are ignored and the exploration camera uses these 
 | `fp_hide_model`   | `true`  | Hide your own character's model in first-person.                                      |
 | `fp_eye_height`   | `0.0`   | Raise the eye/camera height (world units; try `0.5`–`1.5`).                           |
 
-### First-person (controller)
+### First-person
 
-Connect a controller and launch in controller mode (`-startInControllerMode`, which the launcher
-passes). With `first_person = true` (or after a **double-tap of R3** in game):
+First-person is enabled **per input device**, and BG3 switches between controller and mouse/keyboard
+live (moving the mouse switches to KBM). The mod reads the active device every frame and engages the
+matching flag: `first_person_controller` in controller mode, `first_person_kbm` in mouse/keyboard mode.
+So if you enable it only for the controller and then nudge the mouse, first-person turns off
+automatically until you pick the controller back up.
+
+**Controller** — connect a controller and launch in controller mode (`-startInControllerMode`, which
+the launcher passes). With `first_person_controller = true` (or after a **double-tap of R3** in game):
 
 - The right stick's **vertical** axis looks up/down (drives camera pitch instantly); **horizontal**
   still turns. Zoom is repurposed to the fixed `fp_*` distance.
@@ -96,8 +103,12 @@ passes). With `first_person = true` (or after a **double-tap of R3** in game):
   re-engages first-person automatically.
 - **Double-tap R3** (right-stick click) any time to drop back to full vanilla control and back.
 
-All `fp_*` values are live-tweakable except `first_person` itself, which only sets the startup state
-(use R3 at runtime).
+**Mouse/keyboard** — with `first_person_kbm = true`, the close first-person framing (fixed `fp_*`
+distance + hidden model) engages in mouse/keyboard mode too. Free mouse-look for KBM is a later phase;
+for now the camera is still steered the vanilla way in that mode.
+
+The `fp_*` tuning values are live-tweakable. The two `first_person_*` flags set the startup state per
+device; the controller one can also be toggled live with R3.
 
 ### Tweak it live
 

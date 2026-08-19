@@ -8,7 +8,8 @@
 Config config_defaults() {
     return Config{ /*max_zoom*/30.0f, /*min_zoom_enable*/false, /*min_zoom*/1.5f,
                    /*unlock_pitch*/false, /*pitch_deg*/20.0f,
-                   /*first_person*/false, /*fp_min_zoom*/0.1f, /*fp_max_zoom*/1.0f,
+                   /*first_person_controller*/false, /*first_person_kbm*/false,
+                   /*fp_min_zoom*/0.1f, /*fp_max_zoom*/1.0f,
                    /*fp_pitch_speed*/1.0f, /*fp_yaw_speed*/1.0f, /*fp_invert_pitch*/false,
                    /*fp_hide_model*/true, /*fp_eye_height*/0.0f };
 }
@@ -56,7 +57,9 @@ void config_parse_string(const char* text, Config& cfg) {
                 else if (!strcmp(k, "pitch_deg"))       parse_float(v, cfg.pitch_deg);
                 else if (!strcmp(k, "min_zoom_enable")) parse_bool(v, cfg.min_zoom_enable);
                 else if (!strcmp(k, "unlock_pitch"))    parse_bool(v, cfg.unlock_pitch);
-                else if (!strcmp(k, "first_person"))    parse_bool(v, cfg.first_person);
+                else if (!strcmp(k, "first_person_controller")) parse_bool(v, cfg.first_person_controller);
+                else if (!strcmp(k, "first_person_kbm"))        parse_bool(v, cfg.first_person_kbm);
+                else if (!strcmp(k, "first_person"))    parse_bool(v, cfg.first_person_controller);  // legacy alias
                 else if (!strcmp(k, "fp_min_zoom"))     parse_float(v, cfg.fp_min_zoom);
                 else if (!strcmp(k, "fp_max_zoom"))     parse_float(v, cfg.fp_max_zoom);
                 else if (!strcmp(k, "fp_pitch_speed"))  parse_float(v, cfg.fp_pitch_speed);
@@ -133,12 +136,16 @@ Config load_config() {
                 "unlock_pitch    = false\n"
                 "pitch_deg       = 20.0\n"
                 "\n"
-                "# First-person view (controller mode only), a self-contained mode. When on, ALL of\n"
-                "# the settings above are ignored: the exploration camera is fixed to the fp_* zoom\n"
-                "# distances below and the right stick's vertical axis looks up/down (camera pitch)\n"
-                "# instead of zooming. Enabling/disabling needs a game restart. Combat and dialog\n"
-                "# cameras are unaffected. Has no effect with mouse/keyboard.\n"
-                "first_person    = false\n"
+                "# First-person view, a self-contained mode. When engaged, ALL of the settings above\n"
+                "# are ignored: the exploration camera is fixed to the fp_* zoom distances below and\n"
+                "# (controller) the right stick's vertical axis looks up/down instead of zooming.\n"
+                "# Enabled per input device -- BG3 switches between controller and mouse/keyboard live:\n"
+                "#   first_person_controller: applies while a controller is the active input.\n"
+                "#   first_person_kbm:        applies while mouse/keyboard is active.\n"
+                "# Switching input device engages/disengages accordingly. Double-tap R3 toggles the\n"
+                "# controller one at runtime. Combat and dialog keep BG3's normal cameras.\n"
+                "first_person_controller = false\n"
+                "first_person_kbm        = false\n"
                 "fp_min_zoom     = 0.1\n"    // fixed first-person min distance (keep > 0)
                 "fp_max_zoom     = 1.0\n"    // fixed first-person view distance (smaller = closer)
                 "fp_pitch_speed  = 1.0\n"    // vertical-look (up/down) sensitivity
