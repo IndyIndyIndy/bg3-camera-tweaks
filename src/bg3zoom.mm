@@ -331,15 +331,22 @@ static void camera_scan(int cmd, float lo, float hi, float delta) {
                 if ((cmd == 2) == changed) keep.push_back({ r.start + o, cur });
             }
         }
+        // Anti-collapse: if nothing matched, keep the snapshot and let the user retry (they
+        // likely hadn't moved yet, or delta is too high). Never destroy the baseline on 0.
+        if (keep.empty()) { log_line("SCAN %s: 0 matched — baseline kept, retry (rotate more / lower scan_delta)",
+                                     cmd == 2 ? "changed" : "unchanged"); return; }
         g_scan_regions.clear();   // free the big snapshot; from now on we track candidates
     } else {
-        // Later diffs: re-read a small window around each candidate (safe, per-candidate).
+        // Later diffs: re-read each candidate (safe, per-candidate).
         for (auto& c : g_scan_cands) {
             float cur; if (!safe_read(c.addr, &cur, 4)) continue;
             if (!(cur >= lo && cur <= hi)) continue;
             bool changed = fabsf(cur - c.val) >= delta;
             if ((cmd == 2) == changed) keep.push_back({ c.addr, cur });
         }
+        // Anti-collapse: a mistimed step (no movement) would zero the set irreversibly — skip it.
+        if (keep.empty()) { log_line("SCAN %s: 0 matched — set kept, retry (rotate more / lower scan_delta)",
+                                     cmd == 2 ? "changed" : "unchanged"); return; }
     }
     g_scan_cands.swap(keep);
     log_line("SCAN %s: %zu candidates remain", cmd == 2 ? "changed" : "unchanged", g_scan_cands.size());
