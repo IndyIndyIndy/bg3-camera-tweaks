@@ -359,9 +359,10 @@ static void camera_scan(int cmd, float lo, float hi, float delta) {
 }
 
 // --- minimal arm64 inline hook (ported from the BG3HueSync injector) -------------------------
-// Hook target: ecs::…SystemUpdate<ecl::CameraSystem>(System&, EntityWorld&, GameTime const&),
-// the per-frame camera update. Static (preferred-base) address from the binary's symbol table.
-static const uintptr_t kCameraSystemUpdateStatic = 0x1010108a0;
+// Hook target: ecl::CameraSystem::OnInputEvent(EntityRef const&, ls::InputEvent const&) — where
+// input becomes camera actions (zoom/rotate). Member fn: x0=this, x1=&EntityRef, x2=&InputEvent.
+// Static (preferred-base) address from the binary's symbol table.
+static const uintptr_t kCameraOnInputStatic = 0x10332b12c;
 extern "C" uint8_t* g_cam_gateway = nullptr;
 
 // Save caller-clobberable regs, call handler, restore, tail-jump to the gateway (original code).
@@ -387,13 +388,24 @@ extern "C" uint8_t* g_cam_gateway = nullptr;
         "ldr x16, [x16, " gwsym "@PAGEOFF]\n"             \
         "br x16\n"
 
-extern "C" void on_camera_update(void* x0, void* x1, void* x2) {
-    static bool once = false;
-    if (!once) { once = true;
-        log_line("CAMHOOK: CameraSystem update fired  system=%p world=%p gametime=%p", x0, x1, x2); }
+// Observe: dump the InputEvent words as the user moves the sticks, so we can identify which
+// event id/value is zoom (right-stick-Y) vs rotate (right-stick-X). Throttled to ~5/s.
+extern "C" void on_camera_input(void* self, void* entref, void* evt) {
+    (void)self; (void)entref;
+    if (!evt) return;
+    static int n = 0;
+    if ((n++ % 12) != 0) return;
+    uint32_t w[12];
+    if (!safe_read((uintptr_t)evt, w, sizeof w)) return;
+    char line[320]; int p = 0;
+    for (int i = 0; i < 12 && p < (int)sizeof(line) - 32; i++) {
+        float f; memcpy(&f, &w[i], 4);
+        p += snprintf(line + p, sizeof(line) - p, " +%02x=%08x(%.3f)", i * 4, w[i], (double)f);
+    }
+    log_line("CAMINPUT:%s", line);
 }
 __attribute__((naked)) static void cam_entry() {
-    __asm__ volatile(CAM_TRAMPOLINE("_on_camera_update", "_g_cam_gateway"));
+    __asm__ volatile(CAM_TRAMPOLINE("_on_camera_input", "_g_cam_gateway"));
 }
 
 static bool cam_is_pcrel(uint32_t w) {
@@ -485,7 +497,7 @@ static void bg3zoom_init() {
 
     // Observe-only camera hook (env-gated, first-person RE). Confirms we can hook the camera
     // update in-process before we drive it.
-    if (getenv("BG3ZOOM_CAMHOOK")) cam_install_detour(kCameraSystemUpdateStatic, cam_entry, &g_cam_gateway);
+    if (getenv("BG3ZOOM_CAMHOOK")) cam_install_detour(kCameraOnInputStatic, cam_entry, &g_cam_gateway);
 
     run_patcher();
 }
