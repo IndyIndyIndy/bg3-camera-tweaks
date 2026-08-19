@@ -175,7 +175,7 @@ static uintptr_t resolve_config_root(intptr_t slide) {
 // Vanilla values captured once, before we write anything, so disabling a feature at
 // runtime restores the original instead of leaving our last value behind.
 static constexpr size_t kNumSub = sizeof(kSubblocks) / sizeof(kSubblocks[0]);
-static struct { float minz, pitch[4], plimit[2], hdef, hctrl; } g_orig[kNumSub];
+static struct { float maxz, minz, pitch[4], plimit[2], hdef, hctrl; } g_orig[kNumSub];
 static bool g_orig_captured = false;
 
 // Writes value if the current field is a plausible config float and actually differs;
@@ -189,21 +189,24 @@ static bool set_field(uintptr_t addr, float value, const char* what, size_t sub_
     return true;
 }
 
-// --- first-person state --------------------------------------------------------------------
-// First-person is enabled per input device: g_fp_want_controller applies while a controller is the
-// active input, g_fp_want_kbm while mouse/keyboard is. Each starts from its config flag; R3
-// double-tap toggles the controller one at runtime. The current input device is read live from a
-// global byte (kControllerActiveGlobal). "Engaged" (config-side: fixed zoom + hidden model) needs
-// the active device's want + free-roam. "Look" (controller stick drives pitch, zoom suppressed, yaw
-// scaled) additionally needs controller mode — mouse/keyboard look mechanics are a later phase.
-static volatile bool  g_fp_want_controller = false;  // first-person wanted in controller mode
-static volatile bool  g_fp_want_kbm        = false;  // first-person wanted in mouse/keyboard mode
-static volatile bool  g_fp_look            = false;  // controller stick-look active this frame (for the input hook)
+// --- camera mode state ---------------------------------------------------------------------
+// Each input device (controller / mouse+keyboard) has a configured camera mode (vanilla,
+// third_person, first_person). BG3 switches the active device live (read via kControllerActiveGlobal).
+// A runtime toggle (R3 for the pad, a key for KBM) suspends the active device's mode to vanilla and
+// back. third_person and first_person share the same look+WASD machinery; they differ in camera
+// distance (tp_* vs fp_*) and whether the controlled character's model is hidden (first_person only).
+static volatile int   g_cfg_mode_controller = CAM_THIRD_PERSON;  // configured mode (set from cfg)
+static volatile int   g_cfg_mode_kbm        = CAM_THIRD_PERSON;
+static volatile bool  g_suspend_controller  = false;  // R3 toggle -> force vanilla
+static volatile bool  g_suspend_kbm         = false;  // key toggle -> force vanilla
+static volatile bool  g_fp_look            = false;   // controller stick-look active this frame (input hook gate)
 static volatile float g_fp_pitch      = 20.0f;  // current driven vertical angle, degrees
-static volatile float g_fp_speed      = 1.0f;   // vertical sensitivity (cfg.fp_pitch_speed)
-static volatile float g_fp_yaw_speed  = 1.0f;   // horizontal turn multiplier (cfg.fp_yaw_speed)
-static volatile bool  g_fp_invert     = false;  // cfg.fp_invert_pitch
+// Per-mode look sensitivity (config storage).
+static volatile float g_fp_speed = 1.0f, g_fp_yaw_speed = 1.0f; static volatile bool g_fp_invert = false;
+static volatile float g_tp_speed = 1.0f, g_tp_yaw_speed = 1.0f; static volatile bool g_tp_invert = false;
 static volatile bool  g_fp_hide_model = true;   // cfg.fp_hide_model (live-toggleable)
+// Active look sensitivity for the current mode (set per frame from the mode above).
+static volatile float g_look_speed = 1.0f, g_look_yaw = 1.0f; static volatile bool g_look_invert = false;
 static volatile bool  g_fp_seed       = false;  // seed g_fp_pitch from the live angle on next drive
 
 // Mouse/keyboard first-person (captured FPS look). Deltas are accumulated by an NSEvent monitor on
@@ -234,9 +237,11 @@ static bool controller_active(intptr_t slide) {
     if (!safe_read(kControllerActiveGlobal + (uintptr_t)slide, &v, 1)) return false;
     return v != 0;
 }
-// First-person wanted for whatever device is currently active.
-static bool fp_wanted(intptr_t slide) {
-    return controller_active(slide) ? g_fp_want_controller : g_fp_want_kbm;
+// The effective camera mode for the given device, honoring the runtime suspend toggle.
+static int effective_mode(bool controllerMode) {
+    int m       = controllerMode ? g_cfg_mode_controller : g_cfg_mode_kbm;
+    bool susp   = controllerMode ? g_suspend_controller  : g_suspend_kbm;
+    return susp ? CAM_NORMAL : m;
 }
 
 bool apply_value_tweaks(const Config& cfg) {
@@ -255,6 +260,7 @@ bool apply_value_tweaks(const Config& cfg) {
     if (!g_orig_captured) {
         for (size_t i = 0; i < kNumSub; i++) {
             uintptr_t sub = config_root + kSubblocks[i];
+            g_orig[i].maxz = *(float*)(sub + kMaxZoomOff);
             g_orig[i].minz = *(float*)(sub + kMinZoomOff);
             for (size_t j = 0; j < 4; j++) g_orig[i].pitch[j] = *(float*)(sub + kPitchCurveOff[j]);
             for (size_t j = 0; j < 2; j++) g_orig[i].plimit[j] = *(float*)(sub + kPitchFlatLimitOff[j]);
@@ -264,57 +270,63 @@ bool apply_value_tweaks(const Config& cfg) {
         g_orig_captured = true;
     }
 
-    // Live first-person tuning values (read every tick so config edits apply live). The per-device
-    // want flags are owned at runtime (startup default + R3 toggle) and are NOT set from cfg here.
+    // Live tuning + configured modes (read every tick so config edits apply live). The runtime
+    // suspend toggles are owned at runtime (R3 / key) and are NOT set from cfg here.
+    g_cfg_mode_controller = cfg.controller_mode;
+    g_cfg_mode_kbm        = cfg.kbm_mode;
     g_fp_speed     = fminf(30.0f, fmaxf(0.05f, cfg.fp_pitch_speed));
     g_fp_yaw_speed = fminf(10.0f, fmaxf(0.05f, cfg.fp_yaw_speed));
     g_fp_invert    = cfg.fp_invert_pitch;
     g_fp_hide_model = cfg.fp_hide_model;
+    g_tp_speed     = fminf(30.0f, fmaxf(0.05f, cfg.tp_pitch_speed));
+    g_tp_yaw_speed = fminf(10.0f, fmaxf(0.05f, cfg.tp_yaw_speed));
+    g_tp_invert    = cfg.tp_invert_pitch;
 
-    // First-person is a self-contained mode: it ignores the general zoom/pitch settings and only
-    // touches the exploration sub-block (fixed fp_* distances + eye height). Applied whenever the
-    // active input device wants it; combat/dialog use their own sub-blocks and stay vanilla anyway.
-    if (fp_wanted(bg3.slide)) {
-        float fpMax = fminf(50.0f, fmaxf(0.2f, cfg.fp_max_zoom));
-        float fpMin = fminf(fpMax - 0.05f, fmaxf(0.02f, cfg.fp_min_zoom));  // keep min < max (no black)
-        float raise = fminf(3.0f, fmaxf(-1.0f, cfg.fp_eye_height));         // clamp the eye-height raise
-        uintptr_t expl = config_root + kSubblocks[0];
-        bool wrote = false;
-        wrote |= set_field(expl + kMaxZoomOff, fpMax, "fp max zoom", kSubblocks[0]);
-        wrote |= set_field(expl + kMinZoomOff, fpMin, "fp min zoom", kSubblocks[0]);
-        // Eye height: write vanilla + raise to both the default and controller height mods so it
-        // applies regardless of the controller-height gate.
-        wrote |= set_field(expl + kHeightDefOff,  g_orig[0].hdef  + raise, "fp eye height", kSubblocks[0]);
-        wrote |= set_field(expl + kHeightCtrlOff, g_orig[0].hctrl + raise, "fp eye height ctrl", kSubblocks[0]);
-        return wrote;  // exploration pitch is driven per-frame by SetRotation; other blocks untouched
-    }
+    int mode = effective_mode(controller_active(bg3.slide));
 
-    // Not first-person (vanilla control): apply the general camera settings, and restore the
-    // exploration eye-height to vanilla in case first-person was just toggled off.
-    float maxTarget   = fminf(200.0f, fmaxf(1.0f, cfg.max_zoom));
-    float pitchTarget = fminf(89.0f, fmaxf(1.0f, cfg.pitch_deg));
+    // Precompute the exploration action-cam distance/eye-height for first/third person.
+    float fpMax = fminf(50.0f, fmaxf(0.2f, cfg.fp_max_zoom));
+    float fpMin = fminf(fpMax - 0.05f, fmaxf(0.02f, cfg.fp_min_zoom));
+    float tpMax = fminf(50.0f, fmaxf(0.3f, cfg.tp_max_zoom));
+    float tpMin = fminf(tpMax - 0.05f, fmaxf(0.05f, cfg.tp_min_zoom));
+    // normal-mode classic tweaks (0/false = keep vanilla).
+    float nrmMax   = cfg.nrm_max_zoom > 0.0f ? fminf(200.0f, cfg.nrm_max_zoom) : 0.0f;
+    float nrmMin   = cfg.nrm_min_zoom > 0.0f ? cfg.nrm_min_zoom : 0.0f;
+    float nrmPitch = fminf(89.0f, fmaxf(1.0f, cfg.nrm_pitch));
 
+    // Write each sub-block to a coherent state for the active mode. The exploration block (i==0)
+    // carries first/third-person distance + eye height (pitch/yaw driven live via SetRotation, so no
+    // pitch-curve write there); combat/special stay vanilla in those modes. In normal mode all blocks
+    // get the classic zoom/pitch tweaks (or the captured vanilla values where a tweak is 0/false).
     bool wrote = false;
     for (size_t i = 0; i < kNumSub; i++) {
         uintptr_t sub = config_root + kSubblocks[i];
+        bool exploration = (i == 0);
+        float mx = g_orig[i].maxz, mn = g_orig[i].minz, raise = 0.0f;
+        bool flatten = false;
 
-        wrote |= set_field(sub + kMaxZoomOff, maxTarget, "max zoom", kSubblocks[i]);
-
-        float minTarget = cfg.min_zoom_enable ? cfg.min_zoom : g_orig[i].minz;
-        if (minTarget > 0.0f && minTarget < maxTarget)
-            wrote |= set_field(sub + kMinZoomOff, minTarget, "min zoom", kSubblocks[i]);
-
-        for (size_t j = 0; j < 4; j++) {
-            float t = cfg.unlock_pitch ? pitchTarget : g_orig[i].pitch[j];
-            wrote |= set_field(sub + kPitchCurveOff[j], t, "pitch", kSubblocks[i]);
+        if (exploration && mode == CAM_FIRST_PERSON) { mx = fpMax; mn = fpMin; raise = fminf(3.0f, fmaxf(-1.0f, cfg.fp_eye_height)); }
+        else if (exploration && mode == CAM_THIRD_PERSON) { mx = tpMax; mn = tpMin; raise = fminf(3.0f, fmaxf(-1.0f, cfg.tp_eye_height)); }
+        else if (mode == CAM_NORMAL) {
+            if (nrmMax > 0.0f) mx = nrmMax;
+            if (nrmMin > 0.0f) mn = nrmMin;
+            flatten = cfg.nrm_flatten;
         }
-        for (size_t j = 0; j < 2; j++) {
-            float t = cfg.unlock_pitch ? fminf(g_orig[i].plimit[j], pitchTarget) : g_orig[i].plimit[j];
-            wrote |= set_field(sub + kPitchFlatLimitOff[j], t, "pitch limit", kSubblocks[i]);
+        // (else: combat/special in an action mode → keep vanilla g_orig values.)
+
+        wrote |= set_field(sub + kMaxZoomOff, mx, "max zoom", kSubblocks[i]);
+        if (mn > 0.0f && mn < mx) wrote |= set_field(sub + kMinZoomOff, mn, "min zoom", kSubblocks[i]);
+        // Pitch curve: only normal-mode flatten writes it; action modes + non-flatten restore vanilla.
+        for (size_t j = 0; j < 4; j++)
+            wrote |= set_field(sub + kPitchCurveOff[j], flatten ? nrmPitch : g_orig[i].pitch[j], "pitch", kSubblocks[i]);
+        for (size_t j = 0; j < 2; j++)
+            wrote |= set_field(sub + kPitchFlatLimitOff[j], flatten ? fminf(g_orig[i].plimit[j], nrmPitch) : g_orig[i].plimit[j], "pitch limit", kSubblocks[i]);
+        // Eye height only meaningful on exploration; keep others vanilla.
+        if (exploration) {
+            wrote |= set_field(sub + kHeightDefOff,  g_orig[i].hdef  + raise, "eye height", kSubblocks[i]);
+            wrote |= set_field(sub + kHeightCtrlOff, g_orig[i].hctrl + raise, "eye height ctrl", kSubblocks[i]);
         }
     }
-    wrote |= set_field(config_root + kSubblocks[0] + kHeightDefOff,  g_orig[0].hdef,  "eye height", kSubblocks[0]);
-    wrote |= set_field(config_root + kSubblocks[0] + kHeightCtrlOff, g_orig[0].hctrl, "eye height ctrl", kSubblocks[0]);
     return wrote;
 }
 
@@ -421,8 +433,8 @@ extern "C" void on_camera_input(void* self, void* entref, void* evt) {
         *(float*)((uint8_t*)evt + 0x14) = 0.0f;
         *(float*)((uint8_t*)evt + 0x18) = 0.0f;
     } else if (id == 0x6b || id == 0x6c) {
-        // Yaw events (turn left/right): scale the magnitude by the configured horizontal speed.
-        float s = g_fp_yaw_speed;
+        // Yaw events (turn left/right): scale the magnitude by the active horizontal speed.
+        float s = g_look_yaw;
         if (s != 1.0f) {
             *(float*)((uint8_t*)evt + 0x08) *= s;
             *(float*)((uint8_t*)evt + 0x0c) *= s;
@@ -607,10 +619,10 @@ static void drive_mouselook(void* gcb, intptr_t slide) {
             g_fp_pitch = fminf(kFpPitchMax, fmaxf(kFpPitchMin, vert));
         g_fp_seed = false;
     }
-    yaw += (float)dx * g_fp_yaw_speed * kMouseYawScale;                 // mouse right → turn right
-    float pdir = g_fp_invert ? -1.0f : 1.0f;                           // mouse up → look up
+    yaw += (float)dx * g_look_yaw * kMouseYawScale;                    // mouse right → turn right
+    float pdir = g_look_invert ? -1.0f : 1.0f;                         // mouse up → look up
     g_fp_pitch = fminf(kFpPitchMax, fmaxf(kFpPitchMin,
-                       g_fp_pitch + (float)dy * pdir * g_fp_speed * kMousePitchScale));
+                       g_fp_pitch + (float)dy * pdir * g_look_speed * kMousePitchScale));
     *(float*)((uintptr_t)gcb + kGcbVertOff) = g_fp_pitch;
     ((SetRotation_fn)(kSetRotationFn + (uintptr_t)slide))(gcb, yaw, false, false);
 }
@@ -668,10 +680,8 @@ static void mouse_input_setup_once() {
             if (t == NSEventTypeKeyDown || t == NSEventTypeKeyUp) {
                 bool down = (t == NSEventTypeKeyDown);
                 if (down && !e.isARepeat && e.keyCode == 50) {  // toggle: backtick (US) / '<' (German ISO)
-                    bool now = !g_fp_want_kbm;
-                    if (now) g_fp_seed = true;
-                    g_fp_want_kbm = now;
-                    log_line("toggle key: first_person_kbm -> %s", now ? "on" : "off");
+                    g_suspend_kbm = !g_suspend_kbm;             // mouse/keyboard mode <-> vanilla
+                    log_line("toggle key: kbm %s", g_suspend_kbm ? "-> vanilla" : "-> mode");
                 }
                 int bit = 0;  // physical WASD keyCodes
                 switch (e.keyCode) { case 13: bit = 1; break; case 0: bit = 2; break;
@@ -742,11 +752,14 @@ extern "C" void on_camera_update(void* x0, void* x1, void* x2) {
     if (g_bind_settle > 0) { g_bind_settle--; fp_release(); return; }
     void* gcb = resolve_gcb(g_slide);
     bool controllerMode = controller_active(g_slide);
-    bool want = controllerMode ? g_fp_want_controller : g_fp_want_kbm;
-    // Engage first-person (config-side: fixed zoom + hidden model) only when the active device wants
-    // it AND the camera is in normal free-roam; combat/dialog keep BG3's vanilla cameras. Look adds
-    // controller stick-look OR mouse/keyboard captured FPS look depending on the active device.
-    bool engaged  = want && gcb && !g_menu_open && fp_free_roam(gcb);  // menu open → vanilla
+    int  mode = effective_mode(controllerMode);
+    bool active = (mode == CAM_FIRST_PERSON || mode == CAM_THIRD_PERSON);
+    // Pick the active look sensitivity for this mode (first_person vs third_person share the machinery).
+    if (mode == CAM_FIRST_PERSON) { g_look_speed = g_fp_speed; g_look_yaw = g_fp_yaw_speed; g_look_invert = g_fp_invert; }
+    else                          { g_look_speed = g_tp_speed; g_look_yaw = g_tp_yaw_speed; g_look_invert = g_tp_invert; }
+    // Engage (look + WASD) only in a non-vanilla mode, in free-roam, and not in a menu. Combat/dialog
+    // keep BG3's vanilla cameras. Look = controller stick; kbmLook = captured mouse look.
+    bool engaged  = active && gcb && !g_menu_open && fp_free_roam(gcb);
     bool look     = engaged && controllerMode;   // controller stick-look
     bool kbmLook  = engaged && !controllerMode;  // mouse/keyboard captured FPS look
     g_fp_look = look;                            // gates the controller input hook (zoom/yaw)
@@ -762,7 +775,8 @@ extern "C" void on_camera_update(void* x0, void* x1, void* x2) {
 
     if (look)         drive_pitch_tick(gcb, g_slide);
     else if (kbmLook) drive_mouselook(gcb, g_slide);
-    model_hide_tick(engaged && g_fp_hide_model, g_slide);   // restores the model when not engaged
+    // Hide the model only in first-person; third-person keeps it visible (over-the-shoulder).
+    model_hide_tick(engaged && mode == CAM_FIRST_PERSON && g_fp_hide_model, g_slide);
 
     // WASD → direct movement (mouse/keyboard first-person only). Build a 2D vector from the tracked
     // keys; the engine rotates it camera-relative and steers the character. Zero → the task stops.
@@ -804,12 +818,10 @@ static void run_pitch_loop() {
 
             // Double-tap R3 toggles the CONTROLLER first-person at runtime (R3 is a controller button).
             if (r3 && !prevR3) {                     // press edge = one tap
-                if (tapWindow > 0) {                 // second tap in time → toggle
+                if (tapWindow > 0) {                 // second tap in time → toggle mode <-> vanilla
                     tapWindow = 0;
-                    bool now = !g_fp_want_controller;
-                    if (now) g_fp_seed = true;       // seed pitch from live angle on the game thread
-                    g_fp_want_controller = now;
-                    log_line("R3 double-tap: first_person_controller -> %s", now ? "on" : "off");
+                    g_suspend_controller = !g_suspend_controller;
+                    log_line("R3 double-tap: controller %s", g_suspend_controller ? "-> vanilla" : "-> mode");
                 } else {
                     tapWindow = 25;                  // ~0.4 s to land the second tap
                 }
@@ -819,9 +831,9 @@ static void run_pitch_loop() {
 
             // Accumulate the desired pitch only while controller stick-look is actually engaged.
             if (g_fp_look && fabsf(y) > kDeadzone) {
-                float dir = g_fp_invert ? +1.0f : -1.0f;  // stick up (y>0) => look up
+                float dir = g_look_invert ? +1.0f : -1.0f;  // stick up (y>0) => look up
                 g_fp_pitch = fminf(kFpPitchMax, fmaxf(kFpPitchMin,
-                                   g_fp_pitch + dir * y * g_fp_speed * kRate));
+                                   g_fp_pitch + dir * y * g_look_speed * kRate));
             }
             [NSThread sleepForTimeInterval:1.0 / 60.0];
         }
@@ -853,11 +865,12 @@ static void bg3zoom_init() {
     using namespace bg3zoom;
 
     Config cfg = load_config();
-    g_fp_want_controller = cfg.first_person_controller;  // startup defaults; R3 toggles the controller one
-    g_fp_want_kbm        = cfg.first_person_kbm;
-    log_line("BG3MacCameraTweaks 0.7  first_person: controller=%s kbm=%s  max_zoom=%.1f fp_zoom=%.2f..%.2f",
-             cfg.first_person_controller ? "on" : "off", cfg.first_person_kbm ? "on" : "off",
-             cfg.max_zoom, cfg.fp_min_zoom, cfg.fp_max_zoom);
+    g_cfg_mode_controller = cfg.controller_mode;   // runtime suspend toggles override these live
+    g_cfg_mode_kbm        = cfg.kbm_mode;
+    static const char* kModeName[] = { "vanilla", "third_person", "first_person", "?" };
+    log_line("BG3MacCameraTweaks 0.8  controller=%s kbm=%s  tp_zoom=%.2f..%.2f fp_zoom=%.2f..%.2f",
+             kModeName[cfg.controller_mode & 3], kModeName[cfg.kbm_mode & 3],
+             cfg.tp_min_zoom, cfg.tp_max_zoom, cfg.fp_min_zoom, cfg.fp_max_zoom);
 
     ImageInfo bg3 = find_main_executable();
     if (!bg3.valid) { log_line("ERROR: main executable not found."); return; }

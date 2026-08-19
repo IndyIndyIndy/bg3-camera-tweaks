@@ -59,66 +59,63 @@ A config file is created automatically on first launch at:
 (Set `$BG3MODS_HOME` to relocate the shared mods folder; a config from the former
 `BG3MacZoom` folder is migrated here automatically on first run.)
 
-Every option is documented inline in the file, including the vanilla values. Summary:
+Every option is documented inline in the file. Pick a **camera mode per input device** — BG3 switches
+between controller and mouse/keyboard live, and each gets its own mode:
 
-| Option            | Default   | What it does                                                                                         |
-|-------------------|-----------|------------------------------------------------------------------------------------------------------|
-| `max_zoom`        | `30.0`    | Max zoom-out distance. Vanilla: 12 (exploration) / 15 (combat) / 19 (special). Values up to 50 work. |
-| `min_zoom_enable` | `false`   | Enable zooming in closer than vanilla.                                                               |
-| `min_zoom`        | `1.5`     | Minimum distance when enabled. Vanilla is 3.5.                                                       |
-| `unlock_pitch`    | `false`   | Fix the camera to a flatter angle (more horizon).                                                    |
-| `pitch_deg`       | `20.0`    | The pitch angle when enabled - smaller = flatter, larger = steeper. Vanilla is ~40°.                 |
+| Option            | Default          | What it does                                                        |
+|-------------------|------------------|--------------------------------------------------------------------|
+| `controller_mode` | `"third_person"` | Mode while a controller is the active input.                       |
+| `kbm_mode`        | `"third_person"` | Mode while mouse/keyboard is active.                               |
 
-First-person keys (controller only; ignored with mouse/keyboard). When `first_person` is on, the
-general zoom/pitch keys above are ignored and the exploration camera uses these instead:
+Each can be `"normal"`, `"third_person"` or `"first_person"`:
 
-| Option                    | Default | What it does                                                                    |
-|---------------------------|---------|---------------------------------------------------------------------------------|
-| `first_person_controller` | `false` | First-person while a **controller** is the active input. Double-tap R3 toggles it at runtime. (Legacy `first_person` still works as an alias.) |
-| `first_person_kbm`        | `false` | First-person while **mouse/keyboard** is active (see note below).               |
-| `fp_min_zoom`             | `0.1`   | Fixed first-person min camera distance (keep > 0).                              |
-| `fp_max_zoom`     | `1.0`   | Fixed first-person view distance — smaller = closer to true eye level.                |
-| `fp_pitch_speed`  | `1.0`   | Vertical-look (up/down) sensitivity.                                                   |
-| `fp_yaw_speed`    | `1.0`   | Horizontal-look (turn) speed. `1.0` = vanilla, higher = faster.                       |
-| `fp_invert_pitch` | `false` | Invert vertical look.                                                                 |
-| `fp_hide_model`   | `true`  | Hide your own character's model in first-person.                                      |
-| `fp_eye_height`   | `0.0`   | Raise the eye/camera height (world units; try `0.5`–`1.5`).                           |
+- **normal** — BG3's usual camera and click-to-move, with optional classic tweaks (below).
+- **third_person** — over-the-shoulder action cam: stick/mouse look + WASD movement, model visible.
+- **first_person** — ego view: look + WASD, your own character model hidden.
 
-### First-person
+Combat, dialog and menus always fall back to BG3's normal cameras automatically; free-roam re-engages
+your mode. A runtime toggle flips the active device's mode **↔ normal**: double-tap **R3** on the
+controller, or the **toggle key** on mouse/keyboard (physical keyCode 50 — backtick `` ` `` on US,
+the `<` key next to Z/Y on German ISO).
 
-First-person is enabled **per input device**, and BG3 switches between controller and mouse/keyboard
-live (moving the mouse switches to KBM). The mod reads the active device every frame and engages the
-matching flag: `first_person_controller` in controller mode, `first_person_kbm` in mouse/keyboard mode.
-So if you enable it only for the controller and then nudge the mouse, first-person turns off
-automatically until you pick the controller back up.
+**normal-mode tweaks** (classic camera; `0` / `false` = untouched vanilla):
 
-**Controller** — connect a controller and launch in controller mode (`-startInControllerMode`, which
-the launcher passes). With `first_person_controller = true` (or after a **double-tap of R3** in game):
+| Option         | Default | What it does                                                         |
+|----------------|---------|----------------------------------------------------------------------|
+| `nrm_max_zoom` | `0.0`   | Max zoom-out distance (`0` = vanilla ~12; e.g. `30` to see much more). |
+| `nrm_min_zoom` | `0.0`   | Min zoom-in distance (`0` = vanilla 3.5; lower = closer).            |
+| `nrm_flatten`  | `false` | Fix a flatter, more horizontal camera angle.                        |
+| `nrm_pitch`    | `20.0`  | That angle in degrees (smaller = flatter); only if `nrm_flatten`.   |
 
-- The right stick's **vertical** axis looks up/down (drives camera pitch instantly); **horizontal**
-  still turns. Zoom is repurposed to the fixed `fp_*` distance.
-- Your controlled character's model is hidden (`fp_hide_model`), and switching party member moves the
-  hide to the new character automatically.
-- **Combat and dialog** fall back to BG3's normal cameras (model visible, no pitch override); free-roam
-  re-engages first-person automatically.
-- **Double-tap R3** (right-stick click) any time to drop back to full vanilla control and back.
+**third_person** (`tp_*`) and **first_person** (`fp_*`) share the same look/move controls and tuning:
 
-**Mouse/keyboard** — with `first_person_kbm = true` (or after pressing the toggle key in game), you get
-captured **FPS mouse-look**: the cursor is hidden and the mouse looks around (left/right turns,
-up/down pitch), your model is hidden, and the camera sits at the fixed `fp_*` distance. Sensitivity
-uses `fp_pitch_speed` / `fp_yaw_speed`; `fp_invert_pitch` flips vertical.
+| Option                | tp default | fp default | What it does                                          |
+|-----------------------|------------|------------|-------------------------------------------------------|
+| `*_min_zoom`          | `1.0`      | `0.01`     | Min camera distance.                                  |
+| `*_max_zoom`          | `3.5`      | `0.01`     | View distance (bigger = further back / more over-shoulder). |
+| `*_pitch_speed`       | `1.0`      | `2.0`      | Vertical-look (up/down) sensitivity.                  |
+| `*_yaw_speed`         | `1.0`      | `1.5`      | Horizontal-look (turn) speed.                         |
+| `*_invert_pitch`      | `false`    | `false`    | Invert vertical look.                                 |
+| `fp_hide_model`       | —          | `true`     | (first-person only) hide your own character's model.  |
+| `*_eye_height`        | `0.0`      | `0.05`     | Raise the eye/camera-target height (world units).     |
 
-- **Toggle key:** the physical key at **keyCode 50** — backtick `` ` `` on a US layout, the `<` key
-  (bottom-left, next to Z/Y) on a German ISO layout — turns mouse/keyboard first-person on/off, the
-  keyboard counterpart of the controller's R3 double-tap.
-- **WASD moves your character** (camera-relative FPS movement), not the vanilla camera pan — BG3 has
-  no native keyboard strafing, so the mod feeds the engine's own direct-movement path a scripted
-  stick vector while first-person is engaged. The engine handles steering, animation and collision.
-- Opening the **ESC/pause menu** (or any modal UI), and combat/dialog, automatically release the
-  cursor and fall back to the vanilla camera; returning to free-roam re-engages.
+### Third-person / first-person controls
 
-The `fp_*` tuning values are live-tweakable. The two `first_person_*` flags set the startup state per
-device; the controller one toggles live with R3, the mouse/keyboard one with the toggle key.
+Both action modes use the same controls; first-person additionally hides your model and sits at eye
+distance, third-person keeps the model and pulls the camera back (`tp_max_zoom`).
+
+- **Controller:** the right stick's **vertical** axis looks up/down (drives camera pitch instantly);
+  **horizontal** turns. The left stick moves as usual. Double-tap **R3** to drop to normal and back.
+- **Mouse/keyboard:** captured **FPS mouse-look** — the cursor is hidden and the mouse looks around;
+  **WASD** moves your character (camera-relative). BG3 has no native keyboard strafing, so the mod
+  feeds the engine's own direct-movement path while a mode is engaged (the engine steers, animates
+  and network-syncs normally). The toggle key drops to normal and back.
+- Party swap moves the model-hide (first-person) to the new character automatically.
+- Opening the **ESC/pause menu** (or any modal UI), and combat/dialog, release the cursor and fall
+  back to BG3's normal camera; returning to free-roam re-engages your mode.
+
+All `nrm_*` / `tp_*` / `fp_*` tuning values are live-tweakable. The two `*_mode` selectors set the
+startup mode per device; use R3 / the toggle key to flip to normal and back at runtime.
 
 ### Tweak it live
 
@@ -191,8 +188,8 @@ one instruction and feeds a scripted, camera-relative stick vector through the c
 character normally — no controller-mode spoof, so the HUD stays mouse/keyboard.
 
 The active input device is read from an engine global that flips live between controller and
-mouse/keyboard, so first-person engages per device (`first_person_controller` / `first_person_kbm`).
-Controller look reads the right stick via Apple's GameController framework (R3 double-tap toggles it);
+mouse/keyboard, so each device's configured mode (`controller_mode` / `kbm_mode`) engages
+independently. Controller look reads the right stick via Apple's GameController framework (R3 double-tap toggles it);
 mouse/keyboard look uses an `NSEvent` monitor for mouse deltas with the cursor captured/hidden via
 CoreGraphics (a toggle key flips it). Every read/write is guarded (`safe_read` + plausibility) so a
 wrong offset degrades to a no-op rather than a crash. All reverse-engineered offsets and functions

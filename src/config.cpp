@@ -6,12 +6,13 @@
 #include <sys/stat.h>
 
 Config config_defaults() {
-    return Config{ /*max_zoom*/30.0f, /*min_zoom_enable*/false, /*min_zoom*/1.5f,
-                   /*unlock_pitch*/false, /*pitch_deg*/20.0f,
-                   /*first_person_controller*/false, /*first_person_kbm*/false,
-                   /*fp_min_zoom*/0.1f, /*fp_max_zoom*/1.0f,
-                   /*fp_pitch_speed*/1.0f, /*fp_yaw_speed*/1.0f, /*fp_invert_pitch*/false,
-                   /*fp_hide_model*/true, /*fp_eye_height*/0.0f };
+    return Config{ /*controller_mode*/CAM_THIRD_PERSON, /*kbm_mode*/CAM_THIRD_PERSON,
+                   /*nrm_max_zoom*/0.0f, /*nrm_min_zoom*/0.0f, /*nrm_flatten*/false, /*nrm_pitch*/20.0f,
+                   /*tp_min_zoom*/1.0f, /*tp_max_zoom*/3.5f, /*tp_pitch_speed*/1.0f,
+                   /*tp_yaw_speed*/1.0f, /*tp_invert_pitch*/false, /*tp_eye_height*/0.0f,
+                   /*fp_min_zoom*/0.01f, /*fp_max_zoom*/0.01f, /*fp_pitch_speed*/2.0f,
+                   /*fp_yaw_speed*/1.5f, /*fp_invert_pitch*/false, /*fp_hide_model*/true,
+                   /*fp_eye_height*/0.05f };
 }
 
 static void trim(char*& s, char*& end) {
@@ -28,9 +29,24 @@ static bool parse_float(const char* v, float& out) {
     return true;
 }
 
+// Parse any float (allows 0 / negative), e.g. eye-height offsets.
+static void parse_float_any(const char* v, float& out) {
+    char* end = nullptr;
+    float f = strtof(v, &end);
+    if (end != v) out = f;
+}
+
 static void parse_bool(const char* v, bool& out) {
     if (!strcasecmp(v, "true")  || !strcmp(v, "1")) out = true;
     else if (!strcasecmp(v, "false") || !strcmp(v, "0")) out = false;
+    // anything else: leave unchanged
+}
+
+// Parse a camera mode name. Also accepts a couple of short/legacy spellings.
+static void parse_mode(const char* v, int& out) {
+    if      (!strcasecmp(v, "normal") || !strcasecmp(v, "vanilla")) out = CAM_NORMAL;
+    else if (!strcasecmp(v, "third_person") || !strcasecmp(v, "third") || !strcasecmp(v, "3p")) out = CAM_THIRD_PERSON;
+    else if (!strcasecmp(v, "first_person") || !strcasecmp(v, "first") || !strcasecmp(v, "1p")) out = CAM_FIRST_PERSON;
     // anything else: leave unchanged
 }
 
@@ -51,22 +67,28 @@ void config_parse_string(const char* text, Config& cfg) {
             char* v = eq + 1; char* vend = v + strlen(v);
             trim(k, kend); *kend = 0;
             trim(v, vend); *vend = 0;
+            // strip surrounding quotes on the value (mode names may be quoted)
+            if (vend - v >= 2 && ((v[0]=='"' && vend[-1]=='"') || (v[0]=='\'' && vend[-1]=='\''))) { v[strlen(v)-1]=0; ++v; }
             if (*k && *v) {
-                if      (!strcmp(k, "max_zoom"))        parse_float(v, cfg.max_zoom);
-                else if (!strcmp(k, "min_zoom"))        parse_float(v, cfg.min_zoom);
-                else if (!strcmp(k, "pitch_deg"))       parse_float(v, cfg.pitch_deg);
-                else if (!strcmp(k, "min_zoom_enable")) parse_bool(v, cfg.min_zoom_enable);
-                else if (!strcmp(k, "unlock_pitch"))    parse_bool(v, cfg.unlock_pitch);
-                else if (!strcmp(k, "first_person_controller")) parse_bool(v, cfg.first_person_controller);
-                else if (!strcmp(k, "first_person_kbm"))        parse_bool(v, cfg.first_person_kbm);
-                else if (!strcmp(k, "first_person"))    parse_bool(v, cfg.first_person_controller);  // legacy alias
+                if      (!strcmp(k, "controller_mode")) parse_mode(v, cfg.controller_mode);
+                else if (!strcmp(k, "kbm_mode"))        parse_mode(v, cfg.kbm_mode);
+                else if (!strcmp(k, "nrm_max_zoom"))    parse_float_any(v, cfg.nrm_max_zoom);
+                else if (!strcmp(k, "nrm_min_zoom"))    parse_float_any(v, cfg.nrm_min_zoom);
+                else if (!strcmp(k, "nrm_flatten"))     parse_bool(v, cfg.nrm_flatten);
+                else if (!strcmp(k, "nrm_pitch"))       parse_float(v, cfg.nrm_pitch);
+                else if (!strcmp(k, "tp_min_zoom"))     parse_float(v, cfg.tp_min_zoom);
+                else if (!strcmp(k, "tp_max_zoom"))     parse_float(v, cfg.tp_max_zoom);
+                else if (!strcmp(k, "tp_pitch_speed"))  parse_float(v, cfg.tp_pitch_speed);
+                else if (!strcmp(k, "tp_yaw_speed"))    parse_float(v, cfg.tp_yaw_speed);
+                else if (!strcmp(k, "tp_invert_pitch")) parse_bool(v, cfg.tp_invert_pitch);
+                else if (!strcmp(k, "tp_eye_height"))   parse_float_any(v, cfg.tp_eye_height);
                 else if (!strcmp(k, "fp_min_zoom"))     parse_float(v, cfg.fp_min_zoom);
                 else if (!strcmp(k, "fp_max_zoom"))     parse_float(v, cfg.fp_max_zoom);
                 else if (!strcmp(k, "fp_pitch_speed"))  parse_float(v, cfg.fp_pitch_speed);
                 else if (!strcmp(k, "fp_yaw_speed"))    parse_float(v, cfg.fp_yaw_speed);
                 else if (!strcmp(k, "fp_invert_pitch")) parse_bool(v, cfg.fp_invert_pitch);
                 else if (!strcmp(k, "fp_hide_model"))   parse_bool(v, cfg.fp_hide_model);
-                else if (!strcmp(k, "fp_eye_height"))   { char* e=nullptr; float f=strtof(v,&e); if (e!=v) cfg.fp_eye_height=f; }
+                else if (!strcmp(k, "fp_eye_height"))   parse_float_any(v, cfg.fp_eye_height);
             }
         }
         if (!nl) break;
@@ -74,9 +96,7 @@ void config_parse_string(const char* text, Config& cfg) {
     }
 }
 
-void config_apply_env(Config& cfg) {
-    if (const char* v = getenv("BG3_ZOOM_MAX")) parse_float(v, cfg.max_zoom);
-}
+void config_apply_env(Config& cfg) { (void)cfg; }
 
 // The parent dirs (~/Library/Application Support) already exist, so one mkdir suffices.
 static void ensure_dir(const char* path) { mkdir(path, 0755); }
@@ -114,45 +134,40 @@ Config load_config() {
         if (w) {
             fputs(
                 "# BG3MacCameraTweaks configuration.\n"
-                "# Created automatically on first launch. Edit and save while the game runs;\n"
-                "# changes apply within a couple of seconds, no restart needed.\n"
-                "# Environment variables override these values (e.g. BG3_ZOOM_MAX overrides max_zoom).\n"
+                "# Edit and save while the game runs; changes apply within a second or two.\n"
                 "\n"
-                "# Maximum camera zoom-out distance (how far the camera can pull back).\n"
-                "# Vanilla limits are 12 (exploration), 15 (combat), 19 (special cameras).\n"
-                "# This raises all of them to the value below. Values up to 50 work; the default is 30.\n"
-                "max_zoom        = 30.0\n"
+                "# Camera mode per input device. BG3 switches input live (controller vs mouse/keyboard);\n"
+                "# each device gets its own mode. A runtime toggle flips the active device mode <-> vanilla:\n"
+                "# double-tap R3 (controller), or the toggle key (mouse/keyboard).\n"
+                "#   normal        - BG3's usual camera + click-to-move; optional classic tweaks below\n"
+                "#   third_person  - over-the-shoulder action cam: stick/mouse look + WASD, model visible\n"
+                "#   first_person  - ego view: look + WASD, your own model hidden\n"
+                "# Combat, dialog and menus always fall back to BG3's normal cameras automatically.\n"
+                "controller_mode = \"third_person\"\n"
+                "kbm_mode        = \"third_person\"\n"
                 "\n"
-                "# Allow zooming in CLOSER than vanilla. Vanilla minimum distance is 3.5 (exploration).\n"
-                "# When enabled, the minimum is lowered to min_zoom. Leave false for vanilla behaviour.\n"
-                "min_zoom_enable = false\n"
-                "min_zoom        = 1.5\n"
+                "# --- normal-mode tweaks (classic zoom/pitch; 0 / false = untouched vanilla) ---\n"
+                "nrm_max_zoom = 0.0\n"    // max zoom-out distance (0 = vanilla; e.g. 30 to see much more)
+                "nrm_min_zoom = 0.0\n"    // min zoom-in distance (0 = vanilla 3.5; lower = closer)
+                "nrm_flatten  = false\n"  // fix a flatter, more horizontal camera angle
+                "nrm_pitch    = 20.0\n"   // that angle in degrees (smaller = flatter); only if nrm_flatten
                 "\n"
-                "# Camera pitch (vertical angle). Vanilla keeps a fairly top-down angle (~40 degrees)\n"
-                "# that automatically steepens as you zoom out; there is no free vertical tilt with\n"
-                "# mouse/keyboard. When enabled, the camera is fixed to a flatter angle (more horizon,\n"
-                "# a 3rd-person feel). pitch_deg is that angle in degrees: smaller = flatter,\n"
-                "# larger = steeper/more top-down. Leave false for vanilla behaviour.\n"
-                "unlock_pitch    = false\n"
-                "pitch_deg       = 20.0\n"
+                "# --- third_person settings ---\n"
+                "tp_min_zoom     = 1.0\n"    // min camera distance
+                "tp_max_zoom     = 3.5\n"    // view distance (bigger = further back)
+                "tp_pitch_speed  = 1.0\n"    // vertical-look sensitivity
+                "tp_yaw_speed    = 1.0\n"    // horizontal-look (turn) speed
+                "tp_invert_pitch = false\n"  // flip look up/down
+                "tp_eye_height   = 0.0\n"    // raise the camera-target height (world units)
                 "\n"
-                "# First-person view, a self-contained mode. When engaged, ALL of the settings above\n"
-                "# are ignored: the exploration camera is fixed to the fp_* zoom distances below and\n"
-                "# (controller) the right stick's vertical axis looks up/down instead of zooming.\n"
-                "# Enabled per input device -- BG3 switches between controller and mouse/keyboard live:\n"
-                "#   first_person_controller: applies while a controller is the active input.\n"
-                "#   first_person_kbm:        applies while mouse/keyboard is active.\n"
-                "# Switching input device engages/disengages accordingly. Double-tap R3 toggles the\n"
-                "# controller one at runtime. Combat and dialog keep BG3's normal cameras.\n"
-                "first_person_controller = false\n"
-                "first_person_kbm        = false\n"
-                "fp_min_zoom     = 0.1\n"    // fixed first-person min distance (keep > 0)
-                "fp_max_zoom     = 1.0\n"    // fixed first-person view distance (smaller = closer)
-                "fp_pitch_speed  = 1.0\n"    // vertical-look (up/down) sensitivity
-                "fp_yaw_speed    = 1.0\n"    // horizontal-look (turn) speed; 1.0 = vanilla, >1 faster
+                "# --- first_person settings ---\n"
+                "fp_min_zoom     = 0.01\n"   // fixed min distance (keep > 0)
+                "fp_max_zoom     = 0.01\n"   // fixed view distance (smaller = closer to true eye)
+                "fp_pitch_speed  = 2.0\n"    // vertical-look sensitivity
+                "fp_yaw_speed    = 1.5\n"    // horizontal-look (turn) speed
                 "fp_invert_pitch = false\n"  // flip look up/down
-                "fp_hide_model   = true\n"   // hide your own character's model (live-toggleable)
-                "fp_eye_height   = 0.0\n",   // raise the eye/camera height (world units; try 0.5-1.5)
+                "fp_hide_model   = true\n"   // hide your own character's model
+                "fp_eye_height   = 0.05\n",  // raise the eye/camera height (world units)
                 w);
             fclose(w);
         }
