@@ -10,6 +10,8 @@
 #include <mach-o/loader.h>
 #include <mach/mach.h>
 #include <mach/mach_vm.h>
+#include <vector>
+#include <cmath>
 
 namespace bg3zoom {
 
@@ -268,14 +270,71 @@ static void dump_camera_config(uintptr_t root) {
     log_line("=== END DUMP ===");
 }
 
+// --- camera-value locator (diagnostic diff-scanner) -----------------------------------------
+// Finds the live camera value(s) that change when the player moves the camera: baseline
+// snapshot of all in-range floats, then successive "changed"/"unchanged" filters narrow the set.
+struct Cand { uintptr_t addr; float val; };
+static std::vector<Cand> g_scan_cands;
+
+static void camera_scan(int cmd, float lo, float hi, float delta) {
+    if (cmd == 1) {
+        g_scan_cands.clear();
+        const size_t kCap = 20'000'000;      // ~320MB of candidates; transient
+        const mach_vm_size_t kMaxRegion = 64ull << 20;   // skip giant asset arenas
+        mach_port_t task = mach_task_self();
+        mach_vm_address_t addr = 0;
+        std::vector<uint8_t> buf;
+        while (g_scan_cands.size() < kCap) {
+            mach_vm_size_t size = 0; vm_region_basic_info_data_64_t info;
+            mach_msg_type_number_t cnt = VM_REGION_BASIC_INFO_COUNT_64; mach_port_t obj;
+            if (mach_vm_region(task, &addr, &size, VM_REGION_BASIC_INFO_64,
+                               (vm_region_info_t)&info, &cnt, &obj) != KERN_SUCCESS) break;
+            uintptr_t start = (uintptr_t)addr; addr += size;
+            if (!(info.protection & VM_PROT_WRITE) || !(info.protection & VM_PROT_READ)) continue;
+            if (size < 0x1000 || size > kMaxRegion) continue;
+            buf.resize((size_t)size);
+            mach_vm_size_t got = 0;
+            if (mach_vm_read_overwrite(task, start, size, (mach_vm_address_t)buf.data(), &got) != KERN_SUCCESS) continue;
+            size_t n = (size_t)got & ~size_t(3);
+            for (size_t o = 0; o + 4 <= n; o += 4) {
+                float v; memcpy(&v, buf.data() + o, 4);
+                if (!(v >= lo && v <= hi)) continue;      // in range (also rejects NaN)
+                if (v == 0.0f) continue;                  // skip the sea of zeros
+                g_scan_cands.push_back({ start + o, v });
+                if (g_scan_cands.size() >= kCap) break;
+            }
+        }
+        log_line("SCAN baseline: %zu candidates in [%.2f,%.2f]%s", g_scan_cands.size(), lo, hi,
+                 g_scan_cands.size() >= kCap ? " (CAPPED — narrow scan_lo/hi)" : "");
+        return;
+    }
+    if (cmd == 2 || cmd == 3) {
+        std::vector<Cand> keep;
+        keep.reserve(g_scan_cands.size());
+        for (auto& c : g_scan_cands) {
+            float cur = *(const float*)c.addr;   // direct in-process read (fast); camera regions are stable
+            if (!(cur >= lo && cur <= hi)) continue;
+            bool changed = fabsf(cur - c.val) >= delta;
+            if ((cmd == 2 && changed) || (cmd == 3 && !changed)) keep.push_back({ c.addr, cur });
+        }
+        g_scan_cands.swap(keep);
+        log_line("SCAN %s: %zu candidates remain", cmd == 2 ? "changed" : "unchanged", g_scan_cands.size());
+        if (g_scan_cands.size() <= 64)
+            for (auto& c : g_scan_cands) log_line("   0x%lx = %.4f", (unsigned long)c.addr, (double)c.val);
+        return;
+    }
+}
+
 void run_patcher() {
     [NSThread detachNewThreadWithBlock:^{
         bool applied = false;
         bool dumped = false;
+        int lastScan = 0;
         const bool dump = getenv("BG3ZOOM_DUMP") != nullptr;
         while (true) {
             // Re-read config.toml every tick so edits apply live, without restarting.
-            if (apply_value_tweaks(load_config()) && !applied) {
+            Config cfg = load_config();
+            if (apply_value_tweaks(cfg) && !applied) {
                 applied = true;
                 log_line("Camera tweaks applied.");
             }
@@ -283,6 +342,13 @@ void run_patcher() {
                 ImageInfo bg3 = find_main_executable();
                 uintptr_t root = bg3.valid ? resolve_config_root(bg3.slide) : 0;
                 if (root) { dump_camera_config(root); dumped = true; }
+            }
+            // Camera-value locator: run a scan step whenever `scan` changes to a new command.
+            // Re-runs when `scan` changes to a new value. Action = last digit (1 baseline,
+            // 2 changed, 3 unchanged); bump the tens to repeat (2, 12, 22, ...).
+            if (cfg.scan != lastScan) {
+                lastScan = cfg.scan;
+                if (cfg.scan > 0) camera_scan(cfg.scan % 10, cfg.scan_lo, cfg.scan_hi, cfg.scan_delta);
             }
             [NSThread sleepForTimeInterval:applied ? 2.0 : 1.0];
         }

@@ -18,6 +18,14 @@ struct Config {
     // poke_offset < 0 disables. Used to locate the eye-height / collision fields.
     int   poke_offset;      // default -1 (off); accepts 0x hex
     float poke_value;       // default 0
+
+    // RE camera-value locator (diagnostic diff-scanner). scan is a command that runs once when
+    // it changes: 1 = baseline snapshot; 2 = keep candidates that CHANGED; 3 = keep UNCHANGED.
+    // Only floats within [scan_lo, scan_hi] are considered; "changed" means |delta| >= scan_delta.
+    int   scan;             // default 0 (idle)
+    float scan_lo;          // default -6.3 (radians range)
+    float scan_hi;          // default 6.3
+    float scan_delta;       // default 0.05
 };
 
 Config config_defaults();

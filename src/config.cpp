@@ -10,7 +10,8 @@ Config config_defaults() {
                    /*unlock_pitch*/false, /*pitch_deg*/20.0f,
                    /*first_person*/false, /*fp_distance*/0.15f, /*fp_eye_height*/1.0f,
                    /*fp_pitch_speed*/1.0f, /*fp_invert_pitch*/false,
-                   /*poke_offset*/-1, /*poke_value*/0.0f };
+                   /*poke_offset*/-1, /*poke_value*/0.0f,
+                   /*scan*/0, /*scan_lo*/-6.3f, /*scan_hi*/6.3f, /*scan_delta*/0.05f };
 }
 
 static void trim(char*& s, char*& end) {
@@ -72,6 +73,10 @@ void config_parse_string(const char* text, Config& cfg) {
                 else if (!strcmp(k, "fp_invert_pitch")) parse_bool(v, cfg.fp_invert_pitch);
                 else if (!strcmp(k, "poke_offset"))     cfg.poke_offset = (int)strtol(v, nullptr, 0);
                 else if (!strcmp(k, "poke_value"))      { char* e=nullptr; float f=strtof(v,&e); if (e!=v) cfg.poke_value=f; }
+                else if (!strcmp(k, "scan"))            cfg.scan = (int)strtol(v, nullptr, 0);
+                else if (!strcmp(k, "scan_lo"))         { char* e=nullptr; float f=strtof(v,&e); if (e!=v) cfg.scan_lo=f; }
+                else if (!strcmp(k, "scan_hi"))         { char* e=nullptr; float f=strtof(v,&e); if (e!=v) cfg.scan_hi=f; }
+                else if (!strcmp(k, "scan_delta"))      { char* e=nullptr; float f=strtof(v,&e); if (e!=v) cfg.scan_delta=f; }
             }
         }
         if (!nl) break;
