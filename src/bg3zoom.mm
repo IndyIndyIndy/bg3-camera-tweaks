@@ -163,6 +163,21 @@ static bool set_field(uintptr_t addr, float value, const char* what, size_t sub_
     return true;
 }
 
+// Whether first-person camera pinning should run. DISABLED: pinning max_zoom to a tiny value
+// defeats BG3's camera-collision (the camera can't push out of the character/geometry) and the
+// screen goes black regardless of the distance value. True first-person needs a different
+// mechanism (place the camera at the head / eye position, bypassing orbit-distance), which is a
+// separate effort. Kept false so the flag can't brick the game; a warning is logged if set.
+static bool first_person_should_engage(const Config& cfg) {
+    if (cfg.first_person) {
+        static bool warned = false;
+        if (!warned) { warned = true;
+            log_line("NOTE: first_person is not implemented yet (config zoom-pinning goes black — "
+                     "it defeats camera collision). Use a low min_zoom to get as close as possible."); }
+    }
+    return false;
+}
+
 bool apply_value_tweaks(const Config& cfg) {
     ImageInfo bg3 = find_main_executable();
     if (!bg3.valid) return false;
@@ -189,22 +204,32 @@ bool apply_value_tweaks(const Config& cfg) {
     float maxTarget   = fminf(200.0f, fmaxf(1.0f, cfg.max_zoom));
     float pitchTarget = fminf(89.0f, fmaxf(1.0f, cfg.pitch_deg));
 
+    // First-person: pin the camera at a fixed close distance (max == min) so it can't be zoomed
+    // out. Clamp away from 0 to avoid degenerate camera behaviour. Pitch is left at vanilla here
+    // (the controller/engine drives it; free vertical look is Task 3).
+    bool fp = first_person_should_engage(cfg);
+    float fpDist = fminf(20.0f, fmaxf(0.05f, cfg.fp_distance));
+
     bool wrote = false;
     for (size_t i = 0; i < kNumSub; i++) {
         uintptr_t sub = config_root + kSubblocks[i];
 
-        wrote |= set_field(sub + kMaxZoomOff, maxTarget, "max zoom", kSubblocks[i]);
+        wrote |= set_field(sub + kMaxZoomOff, fp ? fpDist : maxTarget, "max zoom", kSubblocks[i]);
 
-        float minTarget = cfg.min_zoom_enable ? cfg.min_zoom : g_orig[i].minz;
-        if (minTarget > 0.0f && minTarget < maxTarget)
-            wrote |= set_field(sub + kMinZoomOff, minTarget, "min zoom", kSubblocks[i]);
+        if (fp) {
+            wrote |= set_field(sub + kMinZoomOff, fpDist, "fp min zoom", kSubblocks[i]);
+        } else {
+            float minTarget = cfg.min_zoom_enable ? cfg.min_zoom : g_orig[i].minz;
+            if (minTarget > 0.0f && minTarget < maxTarget)
+                wrote |= set_field(sub + kMinZoomOff, minTarget, "min zoom", kSubblocks[i]);
+        }
 
         for (size_t j = 0; j < 4; j++) {
-            float t = cfg.unlock_pitch ? pitchTarget : g_orig[i].pitch[j];
+            float t = (cfg.unlock_pitch && !fp) ? pitchTarget : g_orig[i].pitch[j];
             wrote |= set_field(sub + kPitchCurveOff[j], t, "pitch", kSubblocks[i]);
         }
         for (size_t j = 0; j < 2; j++) {
-            float t = cfg.unlock_pitch ? fminf(g_orig[i].plimit[j], pitchTarget) : g_orig[i].plimit[j];
+            float t = (cfg.unlock_pitch && !fp) ? fminf(g_orig[i].plimit[j], pitchTarget) : g_orig[i].plimit[j];
             wrote |= set_field(sub + kPitchFlatLimitOff[j], t, "pitch limit", kSubblocks[i]);
         }
     }
