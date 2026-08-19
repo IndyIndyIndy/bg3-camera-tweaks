@@ -214,6 +214,17 @@ static const float kMouseYawScale   = 0.15f;  // degrees per mouse pixel (× fp_
 static const float kMousePitchScale = 0.15f;  // degrees per mouse pixel (× fp_pitch_speed)
 
 static const uintptr_t kControllerActiveGlobal = 0x108b25d70;  // byte: nonzero = controller is active input
+
+// WASD movement (KBM first-person). BG3's direct (left-stick) move is gated on controller mode; we
+// NOP that one check and feed a scripted stick vector into the config object, which the engine
+// rotates camera-relative and turns into real, steered, networked movement. See tools/re_notes.md.
+static const uintptr_t kMoveGateNopStatic = 0x103444548;  // the cbz controller gate in MoveController::CanExecute
+static const size_t kMoveRouteOff  = 0xe98;   // config u8: route CanExecute/Update through the scripted-input branch
+static const size_t kMoveEnableOff = 0x139c;  // config u8: use scripted stick input instead of hardware
+static const size_t kMoveAxisXOff  = 0x1394;  // config f32: scripted stick X
+static const size_t kMoveAxisYOff  = 0x1398;  // config f32: scripted stick Y
+static volatile int g_wasd = 0;               // bitmask: 1=W 2=A 4=S 8=D (physical keyCodes 13/0/1/2)
+
 static const float kFpPitchMin  = -60.0f;  // look up, well above the horizon (negative = upward)
 static const float kFpPitchMax  = 75.0f;   // steep / top-down (look down)
 
@@ -494,6 +505,29 @@ static bool cam_install_detour(uintptr_t static_addr, void (*entry)(), uint8_t**
     return true;
 }
 
+// Overwrite a single CBZ/CBNZ instruction with a NOP (used to defeat the controller-mode gate in
+// CharacterTask_MoveController::CanExecute so WASD movement works in mouse/keyboard mode). Verifies
+// the target really is a CBZ/CBNZ first, so a wrong offset on a changed build is a safe no-op.
+static bool patch_nop_cbz(uintptr_t static_addr, intptr_t slide) {
+    uint8_t* p = (uint8_t*)(static_addr + (uintptr_t)slide);
+    uint32_t cur; memcpy(&cur, p, 4);
+    if ((cur & 0x7E000000u) != 0x34000000u) {  // not a CBZ/CBNZ — refuse to patch
+        log_line("MOVEGATE: unexpected instruction 0x%08x at %p — not patching", cur, p);
+        return false;
+    }
+    uint32_t nop = 0xD503201F;
+    long ps = sysconf(_SC_PAGESIZE);
+    vm_address_t page = (vm_address_t)p & ~(vm_address_t)(ps - 1);
+    if (vm_protect(mach_task_self(), page, ps * 2, false, VM_PROT_READ | VM_PROT_WRITE | VM_PROT_COPY) != KERN_SUCCESS) {
+        log_line("MOVEGATE: vm_protect(rw) failed"); return false;
+    }
+    memcpy(p, &nop, 4);
+    vm_protect(mach_task_self(), page, ps * 2, false, VM_PROT_READ | VM_PROT_EXECUTE);
+    sys_icache_invalidate(p, 4);
+    log_line("MOVEGATE: NOP'd controller move-gate at %p (was 0x%08x)", p, cur);
+    return true;
+}
+
 // --- controlled-character model hide --------------------------------------------------------
 // Get the currently-controlled ecl::Character* from the PlayerManager, resolve its ls::Visual*,
 // and toggle render visibility. Confirmed offsets/ABI against the arm64 build (see re_notes.md):
@@ -590,29 +624,61 @@ static void set_mouse_capture(bool on) {
     else    { CGAssociateMouseAndMouseCursorPosition(true);  CGDisplayShowCursor(kCGDirectMainDisplay); }
 }
 
+// Feed (or clear) the scripted WASD move vector into the config object. When on, route + enable the
+// scripted-input branch and write the 2D vector (engine rotates it camera-relative). When off,
+// disable and restore the route toggle to its captured original so vanilla/controller move is intact.
+static void move_feed(uintptr_t root, bool on, float ax, float ay) {
+    if (!root) return;
+    static uint8_t routeOrig = 0; static bool captured = false;
+    if (!captured) { routeOrig = *(uint8_t*)(root + kMoveRouteOff); captured = true; }
+    if (on) {
+        *(uint8_t*)(root + kMoveRouteOff)  = 1;
+        *(uint8_t*)(root + kMoveEnableOff) = 1;
+        *(float*)(root + kMoveAxisXOff)    = ax;
+        *(float*)(root + kMoveAxisYOff)    = ay;
+    } else {
+        *(uint8_t*)(root + kMoveEnableOff) = 0;
+        *(float*)(root + kMoveAxisXOff)    = 0.0f;
+        *(float*)(root + kMoveAxisYOff)    = 0.0f;
+        *(uint8_t*)(root + kMoveRouteOff)  = routeOrig;
+    }
+}
+
 // Fully release first-person input state (used at the load/settle gates so the cursor never stays
-// captured while we're holding off).
+// captured and the character never keeps walking while we're holding off).
 static void fp_release() {
     g_fp_look = false;
     g_mouse_capture_want = false;
+    g_wasd = 0;
     set_mouse_capture(false);
+    move_feed(g_config_root, false, 0.0f, 0.0f);
 }
 
-// Install (once) an NSEvent monitor on the main thread: accumulate mouse deltas while captured, and
-// toggle mouse/keyboard first-person on the configured key (default backslash), like R3 for the pad.
+// Install (once) an NSEvent monitor on the main thread: accumulate mouse deltas while captured,
+// track WASD, and toggle mouse/keyboard first-person on the toggle key (keyCode 50), like R3.
 static void mouse_input_setup_once() {
     static bool done = false;
     if (done) return; done = true;
     dispatch_async(dispatch_get_main_queue(), ^{
         NSEventMask mask = NSEventMaskMouseMoved | NSEventMaskLeftMouseDragged |
-                           NSEventMaskRightMouseDragged | NSEventMaskOtherMouseDragged | NSEventMaskKeyDown;
+                           NSEventMaskRightMouseDragged | NSEventMaskOtherMouseDragged |
+                           NSEventMaskKeyDown | NSEventMaskKeyUp;
         [NSEvent addLocalMonitorForEventsMatchingMask:mask handler:^NSEvent*(NSEvent* e) {
-            if (e.type == NSEventTypeKeyDown) {
-                if (!e.isARepeat && e.keyCode == 50) {  // physical key: backtick (US) / '<' (German ISO)
+            NSEventType t = e.type;
+            if (t == NSEventTypeKeyDown || t == NSEventTypeKeyUp) {
+                bool down = (t == NSEventTypeKeyDown);
+                if (down && !e.isARepeat && e.keyCode == 50) {  // toggle: backtick (US) / '<' (German ISO)
                     bool now = !g_fp_want_kbm;
                     if (now) g_fp_seed = true;
                     g_fp_want_kbm = now;
                     log_line("toggle key: first_person_kbm -> %s", now ? "on" : "off");
+                }
+                int bit = 0;  // physical WASD keyCodes
+                switch (e.keyCode) { case 13: bit = 1; break; case 0: bit = 2; break;
+                                     case 1: bit = 4; break; case 2: bit = 8; break; }
+                if (bit) {
+                    if (down) g_wasd |= bit; else g_wasd &= ~bit;
+                    if (g_mouse_capture_want) return nil;  // in FP: consume WASD so BG3 doesn't pan the camera
                 }
             } else if (g_mouse_capture_want) {
                 g_mouse_dx += e.deltaX; g_mouse_dy += e.deltaY;
@@ -697,6 +763,19 @@ extern "C" void on_camera_update(void* x0, void* x1, void* x2) {
     if (look)         drive_pitch_tick(gcb, g_slide);
     else if (kbmLook) drive_mouselook(gcb, g_slide);
     model_hide_tick(engaged && g_fp_hide_model, g_slide);   // restores the model when not engaged
+
+    // WASD → direct movement (mouse/keyboard first-person only). Build a 2D vector from the tracked
+    // keys; the engine rotates it camera-relative and steers the character. Zero → the task stops.
+    if (kbmLook) {
+        int w = g_wasd;
+        float ax = ((w & 8) ? 1.0f : 0.0f) - ((w & 2) ? 1.0f : 0.0f);   // D − A (strafe)
+        float ay = ((w & 1) ? 1.0f : 0.0f) - ((w & 4) ? 1.0f : 0.0f);   // W − S (forward)
+        float m = sqrtf(ax * ax + ay * ay);
+        if (m > 1.0f) { ax /= m; ay /= m; }                             // normalize diagonals
+        move_feed(g_config_root, true, ax, ay);
+    } else {
+        move_feed(g_config_root, false, 0.0f, 0.0f);
+    }
 }
 __attribute__((naked)) static void camupd_entry() {
     __asm__ volatile(CAM_POST_TRAMPOLINE("_on_camera_update", "_g_camupd_gateway"));
@@ -794,6 +873,7 @@ static void bg3zoom_init() {
     cam_install_detour(kSetCameraTargetStatic, pmgr_entry, &g_pmgr_gateway);
     cam_install_detour(kCameraUpdateStatic, camupd_entry, &g_camupd_gateway);
     cam_install_detour(kSetGameMenuOpenStatic, menuhook_entry, &g_menuhook_gateway);
+    patch_nop_cbz(kMoveGateNopStatic, bg3.slide);  // defeat the controller-only gate on direct movement
 
     mouse_input_setup_once();   // NSEvent monitor for mouse-look deltas + the KBM toggle key
     run_pitch_loop();

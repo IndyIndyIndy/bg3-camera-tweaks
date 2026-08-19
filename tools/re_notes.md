@@ -34,6 +34,28 @@ mouse/keyboard. BG3 flips it live when you switch devices; used to enable first-
 (`first_person_controller` vs `first_person_kbm`). Found in `CalcCamTargetDest` (picks the
 controller vs default camera-height field).
 
+### WASD direct movement (KBM first-person)
+BG3's direct (controller left-stick) movement is driven by `ecl::CharacterTask_MoveController`
+(`CanExecute` `0x1034443f0`, `Enter` `0x103444868`, `Update` `0x1034449b4`). It's hard-gated to
+controller mode by a single check in `CanExecute`:
+```
+0x103444544  ldrb w8,[0x108b25d70]      ; controller-active byte
+0x103444548  cbz  w8, <fail>            ; <-- the ONLY controller gate in the whole move pipeline
+```
+We NOP `0x103444548` (`0xD503201F`; verified it's a CBZ first). `Enter`/`Update`/`GetRotatedInput`
+(`0x103446808`) and the consumers (`eoc::legacy::PathingSystem::UpdateSystem` `0x101c14b64`, the
+blueprint/anim update, camera target) do NOT read the controller global — so with the gate NOP'd the
+task runs and moves the character in KBM mode, no `0x108b25d70` spoof needed (HUD stays KBM).
+
+Feed a scripted, camera-relative stick vector through the config object (`GetRotatedInput` reads it
+and rotates by the live camera transform):
+- `config_root + 0x139c` (u8): 1 = use scripted stick input instead of hardware.
+- `config_root + 0xe98`  (u8): 1 = route CanExecute/Update through the scripted-input branch (restore original when off).
+- `config_root + 0x1394` (f32) / `+0x1398` (f32): stick X / Y (magnitude ≤ 1; ≥ ~0.01 to move).
+`CharacterTask_MoveController::Enter` adds `eoc::controller::LocomotionComponent` itself and removes
+it on Exit (when the vector goes to zero), so we never touch the component. WASD is read via the
+NSEvent monitor (physical keyCodes W=13/A=0/S=1/D=2) and consumed while captured so BG3 doesn't pan.
+
 ### Mouse/keyboard captured look (no new offsets — macOS APIs)
 Not memory-based: an `NSEvent` local monitor (added on the main thread) accumulates `deltaX/deltaY`
 while captured; `CGAssociateMouseAndMouseCursorPosition(false)` + `CGDisplayHideCursor` capture/hide

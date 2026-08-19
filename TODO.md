@@ -1,7 +1,18 @@
 # BG3MacCameraTweaks — TODO
 
 ## First-person (existing feature, polish)
-- 
+
+können wir die config reworken, dass sie mit allen unseren verschiedenen modi einfach zu setzen ist?
+wir haben dann ja 3 modi als endresultat für kameraverhalten:
+- vanilla
+- first person
+- third person
+
+und jeweils für "keyboard_mouse" und "controller" input mode wollen wir separat diese 3 modi setzbar machen. 
+also evtl. etwas wie:
+kbm_mode = "first_person"
+controller_mode = "third_person"
+-> aber besseres naming und struktur solltest du dir da ausdenken.
 
 ## Camera full-parity — bring "Native Camera Tweaks" to macOS (NEXT)
 Extend the config-patcher / hooks to match the most-downloaded camera mod. Each is a small RE

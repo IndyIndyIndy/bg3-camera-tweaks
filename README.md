@@ -5,9 +5,9 @@ A tiny, configurable camera mod for Baldur's Gate 3 on **macOS (Apple Silicon)**
 - **Zoom out much further**: Raise the max zoom-out distance from the vanilla ~12 to a configurable **30** (or more).
 - **Zoom in closer** (optional): Lower the minimum distance below the vanilla 3.5.
 - **Flatter camera angle** (optional): A more horizontal, 3rd-person-style view.
-- **First-person view** (optional, **controller only**): A usable ego perspective — the right stick's
-  vertical axis looks up/down, your own character model is hidden, and a **double-tap of R3** toggles
-  it on/off mid-game. Combat and dialog keep BG3's normal cameras automatically.
+- **First-person view** (optional): A usable ego perspective on **controller** (right-stick look, R3
+  toggle) or **mouse/keyboard** (captured FPS mouse-look + WASD movement, toggle key). Your own model
+  is hidden; combat and dialog keep BG3's normal cameras automatically.
 
 All options are toggleable via a config file, and you can edit it while the game is running:
 changes apply within about two seconds. With no configuration you get the
@@ -111,10 +111,11 @@ uses `fp_pitch_speed` / `fp_yaw_speed`; `fp_invert_pitch` flips vertical.
 - **Toggle key:** the physical key at **keyCode 50** — backtick `` ` `` on a US layout, the `<` key
   (bottom-left, next to Z/Y) on a German ISO layout — turns mouse/keyboard first-person on/off, the
   keyboard counterpart of the controller's R3 double-tap.
+- **WASD moves your character** (camera-relative FPS movement), not the vanilla camera pan — BG3 has
+  no native keyboard strafing, so the mod feeds the engine's own direct-movement path a scripted
+  stick vector while first-person is engaged. The engine handles steering, animation and collision.
 - Opening the **ESC/pause menu** (or any modal UI), and combat/dialog, automatically release the
   cursor and fall back to the vanilla camera; returning to free-roam re-engages.
-- Note: WASD still pans the vanilla camera (BG3 has no native character strafing) — moving is
-  click-to-move for now. Character movement from WASD is a possible later phase.
 
 The `fp_*` tuning values are live-tweakable. The two `first_person_*` flags set the startup state per
 device; the controller one toggles live with R3, the mouse/keyboard one with the toggle key.
@@ -182,6 +183,12 @@ arm64 detour ported from the BG3HueSync injector):
   until the config object validates.
 - `gui::ViewModelProvider::SetIsGameMenuOpen` — captures the ESC/pause-menu open flag so mouse-look
   releases the cursor while a menu is up.
+
+WASD movement reuses BG3's own direct-movement path (the one the controller left stick uses): its
+task is gated to controller mode by a single `cbz` on the input-device global, so the mod NOPs that
+one instruction and feeds a scripted, camera-relative stick vector through the config object
+(`+0x139c` enable, `+0x1394/+0x1398` axes). The engine then steers, animates, and network-syncs the
+character normally — no controller-mode spoof, so the HUD stays mouse/keyboard.
 
 The active input device is read from an engine global that flips live between controller and
 mouse/keyboard, so first-person engages per device (`first_person_controller` / `first_person_kbm`).
