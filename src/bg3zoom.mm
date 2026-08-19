@@ -16,6 +16,7 @@
 #include <unistd.h>
 #include <vector>
 #include <cmath>
+#include <ctime>
 
 namespace bg3zoom {
 
@@ -394,15 +395,13 @@ extern "C" void on_camera_input(void* self, void* entref, void* evt) {
     (void)self; (void)entref;
     if (!evt) return;
     static int n = 0;
-    if ((n++ % 12) != 0) return;
-    uint32_t w[12];
+    if ((n++ % 8) != 0) return;
+    uint32_t w[8];
     if (!safe_read((uintptr_t)evt, w, sizeof w)) return;
-    char line[320]; int p = 0;
-    for (int i = 0; i < 12 && p < (int)sizeof(line) - 32; i++) {
-        float f; memcpy(&f, &w[i], 4);
-        p += snprintf(line + p, sizeof(line) - p, " +%02x=%08x(%.3f)", i * 4, w[i], (double)f);
-    }
-    log_line("CAMINPUT:%s", line);
+    float v08, v14; memcpy(&v08, &w[2], 4); memcpy(&v14, &w[5], 4);
+    time_t t = time(nullptr); struct tm tm; localtime_r(&t, &tm);
+    log_line("%02d:%02d:%02d CAMINPUT id=0x%02x val=%.3f (+14=%.3f)",
+             tm.tm_hour, tm.tm_min, tm.tm_sec, w[0], (double)v08, (double)v14);
 }
 __attribute__((naked)) static void cam_entry() {
     __asm__ volatile(CAM_TRAMPOLINE("_on_camera_input", "_g_cam_gateway"));
