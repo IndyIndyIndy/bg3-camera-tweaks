@@ -1,6 +1,8 @@
 #!/bin/bash
 # Build a self-contained bg3zoom.mod package for the BG3 Mod Loader (bundles the dylib + a
-# package-relative manifest). Drop the result into ~/Library/Application Support/BG3Mods/enabled/.
+# package-relative manifest).
+#   ./pack.sh              build ./bg3zoom.mod
+#   ./pack.sh --install    build it and drop it into the loader's enabled/ folder
 set -euo pipefail
 DIR="$(cd "$(dirname "$0")" && pwd)"
 DYLIB="$DIR/build/bg3zoom.dylib"
@@ -23,3 +25,10 @@ EOF
 OUT="$DIR/bg3zoom.mod"; rm -f "$OUT"
 ( cd "$STAGE" && zip -jq "$OUT" mod.toml bg3zoom.dylib )
 echo "Packed: $OUT"
+
+if [ "${1:-}" = "--install" ]; then
+    EN="${BG3MODS_HOME:-$HOME/Library/Application Support/BG3Mods}/enabled"
+    mkdir -p "$EN"
+    cp "$OUT" "$EN/"
+    echo "Installed: $EN/$(basename "$OUT")"
+fi
