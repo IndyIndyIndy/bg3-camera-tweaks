@@ -7,7 +7,9 @@
 
 Config config_defaults() {
     return Config{ /*max_zoom*/30.0f, /*min_zoom_enable*/false, /*min_zoom*/1.5f,
-                   /*unlock_pitch*/false, /*pitch_deg*/20.0f };
+                   /*unlock_pitch*/false, /*pitch_deg*/20.0f,
+                   /*first_person*/false, /*fp_distance*/0.15f, /*fp_eye_height*/1.0f,
+                   /*fp_pitch_speed*/1.0f, /*fp_invert_pitch*/false };
 }
 
 static void trim(char*& s, char*& end) {
@@ -28,6 +30,15 @@ static void parse_bool(const char* v, bool& out) {
     if (!strcasecmp(v, "true")  || !strcmp(v, "1")) out = true;
     else if (!strcasecmp(v, "false") || !strcmp(v, "0")) out = false;
     // anything else: leave unchanged
+}
+
+// Like parse_float but allows >= 0 (fp_distance / fp_eye_height / fp_pitch_speed may be 0).
+static bool parse_float_nonneg(const char* v, float& out) {
+    char* end = nullptr;
+    float f = strtof(v, &end);
+    if (end == v || f < 0.0f) return false;
+    out = f;
+    return true;
 }
 
 void config_parse_string(const char* text, Config& cfg) {
@@ -53,6 +64,11 @@ void config_parse_string(const char* text, Config& cfg) {
                 else if (!strcmp(k, "pitch_deg"))       parse_float(v, cfg.pitch_deg);
                 else if (!strcmp(k, "min_zoom_enable")) parse_bool(v, cfg.min_zoom_enable);
                 else if (!strcmp(k, "unlock_pitch"))    parse_bool(v, cfg.unlock_pitch);
+                else if (!strcmp(k, "first_person"))    parse_bool(v, cfg.first_person);
+                else if (!strcmp(k, "fp_distance"))     parse_float_nonneg(v, cfg.fp_distance);
+                else if (!strcmp(k, "fp_eye_height"))   parse_float_nonneg(v, cfg.fp_eye_height);
+                else if (!strcmp(k, "fp_pitch_speed"))  parse_float_nonneg(v, cfg.fp_pitch_speed);
+                else if (!strcmp(k, "fp_invert_pitch")) parse_bool(v, cfg.fp_invert_pitch);
             }
         }
         if (!nl) break;
@@ -117,7 +133,17 @@ Config load_config() {
                 "# a 3rd-person feel). pitch_deg is that angle in degrees: smaller = flatter,\n"
                 "# larger = steeper/more top-down. Leave false for vanilla behaviour.\n"
                 "unlock_pitch    = false\n"
-                "pitch_deg       = 20.0\n",
+                "pitch_deg       = 20.0\n"
+                "\n"
+                "# First-person view (controller mode only). When on, the controller camera is\n"
+                "# pinned at first-person distance (not zoomable), your own character model is\n"
+                "# hidden, and the right stick's vertical axis looks up/down instead of zooming.\n"
+                "# Has no effect with mouse/keyboard. Leave false for the normal camera.\n"
+                "first_person    = false\n"
+                "fp_distance     = 0.15\n"   // fixed camera distance in first-person (0 = closest)
+                "fp_eye_height   = 1.0\n"    // eye-height adjustment (higher = look from higher)
+                "fp_pitch_speed  = 1.0\n"    // vertical-look sensitivity
+                "fp_invert_pitch = false\n",
                 w);
             fclose(w);
         }
