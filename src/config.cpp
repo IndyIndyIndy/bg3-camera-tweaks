@@ -9,7 +9,8 @@ Config config_defaults() {
     return Config{ /*max_zoom*/30.0f, /*min_zoom_enable*/false, /*min_zoom*/1.5f,
                    /*unlock_pitch*/false, /*pitch_deg*/20.0f,
                    /*first_person*/false, /*fp_min_zoom*/0.1f, /*fp_max_zoom*/1.0f,
-                   /*fp_pitch_speed*/1.0f, /*fp_invert_pitch*/false, /*fp_hide_model*/true };
+                   /*fp_pitch_speed*/1.0f, /*fp_yaw_speed*/1.0f, /*fp_invert_pitch*/false,
+                   /*fp_hide_model*/true, /*fp_eye_height*/0.0f };
 }
 
 static void trim(char*& s, char*& end) {
@@ -59,8 +60,10 @@ void config_parse_string(const char* text, Config& cfg) {
                 else if (!strcmp(k, "fp_min_zoom"))     parse_float(v, cfg.fp_min_zoom);
                 else if (!strcmp(k, "fp_max_zoom"))     parse_float(v, cfg.fp_max_zoom);
                 else if (!strcmp(k, "fp_pitch_speed"))  parse_float(v, cfg.fp_pitch_speed);
+                else if (!strcmp(k, "fp_yaw_speed"))    parse_float(v, cfg.fp_yaw_speed);
                 else if (!strcmp(k, "fp_invert_pitch")) parse_bool(v, cfg.fp_invert_pitch);
                 else if (!strcmp(k, "fp_hide_model"))   parse_bool(v, cfg.fp_hide_model);
+                else if (!strcmp(k, "fp_eye_height"))   { char* e=nullptr; float f=strtof(v,&e); if (e!=v) cfg.fp_eye_height=f; }
             }
         }
         if (!nl) break;
@@ -138,9 +141,11 @@ Config load_config() {
                 "first_person    = false\n"
                 "fp_min_zoom     = 0.1\n"    // fixed first-person min distance (keep > 0)
                 "fp_max_zoom     = 1.0\n"    // fixed first-person view distance (smaller = closer)
-                "fp_pitch_speed  = 1.0\n"    // vertical-look sensitivity
+                "fp_pitch_speed  = 1.0\n"    // vertical-look (up/down) sensitivity
+                "fp_yaw_speed    = 1.0\n"    // horizontal-look (turn) speed; 1.0 = vanilla, >1 faster
                 "fp_invert_pitch = false\n"  // flip look up/down
-                "fp_hide_model   = true\n",  // hide your own character's model (live-toggleable)
+                "fp_hide_model   = true\n"   // hide your own character's model (live-toggleable)
+                "fp_eye_height   = 0.0\n",   // raise the eye/camera height (world units; try 0.5-1.5)
                 w);
             fclose(w);
         }

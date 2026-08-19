@@ -1,8 +1,7 @@
 # BG3MacCameraTweaks — TODO
 
 ## First-person (existing feature, polish)
-- Toggle per analog-stick button: 2× quick R3 tap toggles first-person on/off at runtime
-  (so you can drop back into normal vanilla control without editing the config).
+- 
 
 ## Camera full-parity — bring "Native Camera Tweaks" to macOS (NEXT)
 Extend the config-patcher / hooks to match the most-downloaded camera mod. Each is a small RE

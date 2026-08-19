@@ -5,6 +5,9 @@ A tiny, configurable camera mod for Baldur's Gate 3 on **macOS (Apple Silicon)**
 - **Zoom out much further**: Raise the max zoom-out distance from the vanilla ~12 to a configurable **30** (or more).
 - **Zoom in closer** (optional): Lower the minimum distance below the vanilla 3.5.
 - **Flatter camera angle** (optional): A more horizontal, 3rd-person-style view.
+- **First-person view** (optional, **controller only**): A usable ego perspective — the right stick's
+  vertical axis looks up/down, your own character model is hidden, and a **double-tap of R3** toggles
+  it on/off mid-game. Combat and dialog keep BG3's normal cameras automatically.
 
 All options are toggleable via a config file, and you can edit it while the game is running:
 changes apply within about two seconds. With no configuration you get the
@@ -66,6 +69,36 @@ Every option is documented inline in the file, including the vanilla values. Sum
 | `unlock_pitch`    | `false`   | Fix the camera to a flatter angle (more horizon).                                                    |
 | `pitch_deg`       | `20.0`    | The pitch angle when enabled - smaller = flatter, larger = steeper. Vanilla is ~40°.                 |
 
+First-person keys (controller only; ignored with mouse/keyboard). When `first_person` is on, the
+general zoom/pitch keys above are ignored and the exploration camera uses these instead:
+
+| Option            | Default | What it does                                                                          |
+|-------------------|---------|---------------------------------------------------------------------------------------|
+| `first_person`    | `false` | Startup default for first-person. At runtime, **double-tap R3** toggles it either way. |
+| `fp_min_zoom`     | `0.1`   | Fixed first-person min camera distance (keep > 0).                                    |
+| `fp_max_zoom`     | `1.0`   | Fixed first-person view distance — smaller = closer to true eye level.                |
+| `fp_pitch_speed`  | `1.0`   | Vertical-look (up/down) sensitivity.                                                   |
+| `fp_yaw_speed`    | `1.0`   | Horizontal-look (turn) speed. `1.0` = vanilla, higher = faster.                       |
+| `fp_invert_pitch` | `false` | Invert vertical look.                                                                 |
+| `fp_hide_model`   | `true`  | Hide your own character's model in first-person.                                      |
+| `fp_eye_height`   | `0.0`   | Raise the eye/camera height (world units; try `0.5`–`1.5`).                           |
+
+### First-person (controller)
+
+Connect a controller and launch in controller mode (`-startInControllerMode`, which the launcher
+passes). With `first_person = true` (or after a **double-tap of R3** in game):
+
+- The right stick's **vertical** axis looks up/down (drives camera pitch instantly); **horizontal**
+  still turns. Zoom is repurposed to the fixed `fp_*` distance.
+- Your controlled character's model is hidden (`fp_hide_model`), and switching party member moves the
+  hide to the new character automatically.
+- **Combat and dialog** fall back to BG3's normal cameras (model visible, no pitch override); free-roam
+  re-engages first-person automatically.
+- **Double-tap R3** (right-stick click) any time to drop back to full vanilla control and back.
+
+All `fp_*` values are live-tweakable except `first_person` itself, which only sets the startup state
+(use R3 at runtime).
+
 ### Tweak it live
 
 You don't have to restart the game to try values. Keep BG3 running, open the config file
@@ -112,5 +145,24 @@ combat ≈ 15) that lives in a global camera-config object inside the game.
 The min-zoom and pitch fields were found the same way (lldb watchpoints and live memory
 pokes into the same config object). All three tweaks are just values in that one struct, so
 the mod is a small, self-validating set of guarded writes.
+
+**First-person** goes beyond config writes — it installs three small inline function hooks (an
+arm64 detour ported from the BG3HueSync injector):
+
+- `ecl::CameraSystem::OnInputEvent` — suppresses the right stick's zoom action (so the vertical axis
+  is free for pitch) and scales the turn (yaw) input by `fp_yaw_speed`.
+- `ecl::PlayerManager::SetCameraOnPlayerRenderView` — fires on every camera (re)bind; captures the
+  PlayerManager, local user id and camera entity so the mod always knows who is controlled.
+- `SystemUpdate<ecl::CameraSystem>` (per frame, post-update) — drives the pitch by calling the
+  engine's own `ecl::CameraSystem::SetRotation` (which hard-sets the camera's vertical angle and
+  rebuilds the view direction, bypassing the smoothing that made earlier attempts lag), and hides the
+  controlled character's model via `PlayerManager::GetLocalPlayer` → `Character::GetVisual` →
+  `Visual::SetVisibleForAllRenderViews`. It only engages in free-roam (it reads the camera mode, so
+  combat/dialog stay vanilla) and holds off during loads until the config object validates.
+
+The right stick's vertical position is read live from the connected controller via Apple's
+GameController framework; a double-tap of R3 toggles first-person at runtime. Every read/write is
+guarded (`safe_read` + plausibility) so a wrong offset degrades to a no-op rather than a crash. All
+reverse-engineered offsets and functions are recorded in `tools/re_notes.md`.
 
 Everything happens in memory in the running process. **No game files are modified.**

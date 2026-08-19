@@ -1,0 +1,82 @@
+# Reverse-engineering notes — BG3 macOS (arm64)
+
+Offsets/addresses are for the BG3 **4.1.1** arm64 build (Steam buildid 24532579). Static addresses
+use the preferred image base `0x100000000`; at runtime add the main-executable slide. The binary
+ships with full C++ symbols (`nm | c++filt`), which is how most of this was found.
+
+## Camera config object (data — no hooks)
+
+Resolved via the global pointer at static `0x108b25f40` (`config_root = *(0x108b25f40 + slide)`),
+with a signature scan fallback. Validation/liveness uses fields we never write: `+0x50 ≈ 0.30` in
+all three sub-blocks and `+0x58 ≈ 50` (see `config_root_live`). Per camera-mode sub-block:
+
+| Sub-block   | Base offset |
+|-------------|-------------|
+| exploration | `0x7c4`     |
+| combat      | `0x958`     |
+| special     | `0xc80`     |
+
+Fields within a sub-block:
+
+| Field                         | Offset | Notes                                                        |
+|-------------------------------|--------|--------------------------------------------------------------|
+| max zoom distance             | `0x28` | vanilla 12 / 15 / 19                                          |
+| min zoom distance             | `0x2c` | vanilla 3.5 / 4 / 0.5                                        |
+| pitch curve (4 control pts)   | `0x160`–`0x16c` | feeds the smoothed pitch path; NOT used for first-person |
+| lower pitch limit (2)         | `0x178` / `0x17c` |                                                    |
+| camera target offset — lateral | `0x64` (default) / `0x70` (controller) | horizontal; not used |
+| camera target offset — vertical | `0x68` (default) / `0x74` (controller) | **eye height** (`fp_eye_height` adds to it) |
+
+Config byte `config_root + 0x1362`: nonzero when a **special** camera (dialog/cinematic) is active.
+
+## First-person (function hooks + engine calls)
+
+Inline arm64 detour (LDR x16,#8 / BR x16 / .quad), pre- or post-update trampolines. Hooked:
+
+| Function                                                   | Static addr    | Role |
+|------------------------------------------------------------|----------------|------|
+| `ecl::CameraSystem::OnInputEvent(EntityRef&, InputEvent&)` | `0x10332b12c`  | suppress zoom, scale yaw |
+| `ecl::PlayerManager::SetCameraOnPlayerRenderView(short, EntityRef const&, ...)` | `0x1030f17f4` | capture controlled player + camera entity on (re)bind |
+| `ecs::…SystemUpdate<ecl::CameraSystem>(System&, EntityWorld&, GameTime const&)` | `0x1010108a0` | per-frame: drive pitch (post-update) + hide model |
+
+### Input event layout (`ls::InputEvent`, from OnInputEvent x2)
+`+0x00` event id; `+0x08`/`+0x0c` and `+0x14`/`+0x18` = stick magnitude (each duplicated).
+Right-stick event ids: zoom in/out = `0x68`/`0x69`; yaw left/right = `0x6c`/`0x6b`. There is **no**
+pitch input event — controller pitch does not exist in vanilla, which is why we drive it ourselves.
+
+### EntityRef (SetCameraOnPlayerRenderView x2)
+Pointer to `{ EntityHandle @ +0x0 ; ecs::EntityWorld* @ +0x8 }`. This entity is the **camera** entity
+(carries `GameCameraBehavior`/`CameraComponent`), not the character.
+
+### Functions called from the dylib
+| Function                                                    | Static addr   | ABI |
+|-------------------------------------------------------------|---------------|-----|
+| `ecs::EntityWorld::GetComponent<ecl::GameCameraBehavior,true>` | `0x100e45190` | `(x0=world, x1=handle by value) -> GameCameraBehavior*` |
+| `ecl::CameraSystem::SetRotation(GameCameraBehavior&, float, bool, bool)` | `0x103348580` | `(x0=gcb, s0=pitch°, w1=0, w2=0)` — hard-sets pitch + rebuilds view arm, no smoothing |
+| `ecl::PlayerManager::GetLocalPlayer(short)`                 | `0x1030f371c` | `(x0=PlayerManager*, w1=userId) -> ecl::Character*` (tracks party swaps) |
+| `ecl::Character::GetVisual() const`                         | `0x103354d70` | `(x0=Character*) -> ls::Visual*` (does the entity-hop to the visual) |
+| `ls::Visual::SetVisibleForAllRenderViews(bool)`             | `0x1062606f8` | `(x0=Visual*, w1=visible)` — visibility is a recomputed cull flag, so re-apply every frame |
+
+### GameCameraBehavior fields
+| Field                    | Offset  | Notes |
+|--------------------------|---------|-------|
+| horizontal angle (yaw)   | `0xac`  | what `SetRotation`'s float arg writes |
+| vertical angle (pitch)   | `0x164` | we write this, then call `SetRotation` to rebuild the arm |
+| mode flags               | `0xa8`  | bit0 set = combat mode (first-person only engages when clear) |
+| smoothed pitch cache     | `0x1e0` / valid flag `0x1e4` | returned by `GetCameraPitchDegrees`; the renderer does NOT read it — dead end, do not use |
+| view arm (dir vector)    | `0x7c`/`0x84` (+ mirror `0x70`) | rebuilt by `SetRotation` from `0xac`+`0x164` |
+
+### PlayerManager player map (sanity-checked before GetLocalPlayer)
+`+0x134` = bucket count (int); `+0x138` = bucket array (ptr); node key u16 `+0x8`, character handle
+`+0x10`. `ecl::Character + 0x28/+0x30` = its own `{EntityHandle, EntityWorld*}`.
+
+### Global
+`ecl::HUB::m_ptr` @ `0x108a24c78` → client `EntityWorld = *(void**)(*(HUB**)0x108a24c78)`. (Not needed
+for the current path — the camera EntityRef carries its own world — but recorded for reference.)
+
+## Dead ends (recorded so they aren't retried)
+- Pinning `max == min` zoom for first-person → black screen (defeats camera collision).
+- Writing `GameCameraBehavior+0x1e0` (smoothed pitch cache) → held our value but the renderer ignored
+  it (`+0x1e4` valid flag never stuck); the view is built from `+0xac`/`+0x164` via the arm.
+- Writing the pitch **curve** (`sub-block+0x160`) → works but goes through the engine's smoothing
+  lerp (spline-weighted), causing lag + post-release drift. `SetRotation` bypasses it.

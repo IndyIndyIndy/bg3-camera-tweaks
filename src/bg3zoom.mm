@@ -74,6 +74,10 @@ static const size_t    kMaxZoomOff          = 0x28;
 static const size_t    kMinZoomOff          = 0x2c;
 static const size_t    kPitchCurveOff[]     = {0x160, 0x164, 0x168, 0x16c};
 static const size_t    kPitchFlatLimitOff[] = {0x178, 0x17c};
+// Camera target-offset pairs {lateral @ +0x64/+0x70, vertical @ +0x68/+0x74}; the vertical (2nd)
+// component is the eye-height raise. (+0x64/+0x70 shift sideways — not what we want.)
+static const size_t    kHeightDefOff        = 0x68;   // default camera target vertical offset
+static const size_t    kHeightCtrlOff       = 0x74;   // controller camera target vertical offset
 
 // Read from our own process without faulting on an invalid address.
 static bool safe_read(uintptr_t addr, void* out, size_t n) {
@@ -103,6 +107,19 @@ static bool looks_like_config(uintptr_t root) {
     return approx(a50, 0.30f, 0.05f) && approx(b50, 0.30f, 0.05f) && approx(c50, 0.30f, 0.05f)
         && approx(a58, 50.0f, 5.0f) && approx(b58, 50.0f, 5.0f)
         && amax > 5.0f && amax < 60.0f && amin > 0.0f && amin < amax;
+}
+
+// Lighter "is this still our live config object" check using ONLY invariant fields we never write
+// (+0x50 ~= 0.30, +0x58 ~= 50). Unlike looks_like_config it stays true after we patch the zoom
+// fields (first-person sets max zoom < 5, which the full signature would reject). Used for the
+// cache-validity check and the per-frame "world ready" gate.
+static bool config_root_live(uintptr_t root) {
+    if (root < 0x100000 || root > 0x7fffffffffffULL) return false;
+    float a50 = 0, b50 = 0, a58 = 0;
+    if (!safe_read(root + 0x7c4 + 0x50, &a50, 4)) return false;
+    if (!safe_read(root + 0x958 + 0x50, &b50, 4)) return false;
+    if (!safe_read(root + 0x7c4 + 0x58, &a58, 4)) return false;
+    return approx(a50, 0.30f, 0.05f) && approx(b50, 0.30f, 0.05f) && approx(a58, 50.0f, 5.0f);
 }
 
 // Fallback for game builds where the fixed address no longer resolves: scan writable
@@ -135,7 +152,7 @@ static uintptr_t scan_for_config() {
 static uintptr_t g_config_root = 0;
 static int       g_fixed_fail_polls = 0;
 static uintptr_t resolve_config_root(intptr_t slide) {
-    if (g_config_root && looks_like_config(g_config_root)) return g_config_root;
+    if (g_config_root && config_root_live(g_config_root)) return g_config_root;
 
     uintptr_t via_global = 0;
     if (safe_read(kConfigGlobalStatic + (uintptr_t)slide, &via_global, sizeof(via_global))
@@ -156,7 +173,7 @@ static uintptr_t resolve_config_root(intptr_t slide) {
 // Vanilla values captured once, before we write anything, so disabling a feature at
 // runtime restores the original instead of leaving our last value behind.
 static constexpr size_t kNumSub = sizeof(kSubblocks) / sizeof(kSubblocks[0]);
-static struct { float minz, pitch[4], plimit[2]; } g_orig[kNumSub];
+static struct { float minz, pitch[4], plimit[2], hdef, hctrl; } g_orig[kNumSub];
 static bool g_orig_captured = false;
 
 // Writes value if the current field is a plausible config float and actually differs;
@@ -170,31 +187,21 @@ static bool set_field(uintptr_t addr, float value, const char* what, size_t sub_
     return true;
 }
 
-// --- first-person pitch drive (controller) --------------------------------------------------
-// The right stick's vertical axis drives camera PITCH instead of zooming. The zoom input event
-// is only the trigger (0x68 = stick up, 0x69 = stick down); on each we nudge g_fp_pitch and write
-// it into the exploration sub-block's pitch curve — the same field unlock_pitch proved steers the
-// live camera — while the input hook suppresses the zoom itself. Combat/dialog use their own
-// sub-blocks, so they stay vanilla automatically (no explicit gating needed).
-static volatile bool  g_fp_active     = false;  // mirrors cfg.first_person (set by the patcher)
-static volatile float g_fp_pitch      = 40.0f;  // current driven pitch, degrees
-static volatile float g_fp_speed      = 1.0f;   // sensitivity (cfg.fp_pitch_speed)
+// --- first-person state (controller) --------------------------------------------------------
+// g_fp_active is the live effective first-person state. It starts from cfg.first_person and is
+// toggled at runtime by a double-tap of R3 (right-stick click); the config value is only the
+// startup default. When engaged: the right stick's vertical axis drives camera pitch (SetRotation),
+// its horizontal axis is scaled by fp_yaw_speed, and the controlled character's model is hidden.
+static volatile bool  g_fp_active     = false;  // live first-person state (R3 toggles; not clobbered by cfg)
+static volatile float g_fp_pitch      = 20.0f;  // current driven vertical angle, degrees
+static volatile float g_fp_speed      = 1.0f;   // vertical sensitivity (cfg.fp_pitch_speed)
+static volatile float g_fp_yaw_speed  = 1.0f;   // horizontal turn multiplier (cfg.fp_yaw_speed)
 static volatile bool  g_fp_invert     = false;  // cfg.fp_invert_pitch
 static volatile bool  g_fp_hide_model = true;   // cfg.fp_hide_model (live-toggleable)
-static bool           g_fp_pitch_init = false;  // seed g_fp_pitch from vanilla on first engage
+static volatile bool  g_fp_seed       = false;  // seed g_fp_pitch from the live angle on next drive
 
-static const float kFpPitchMin  = 10.0f;  // flat / looking toward the horizon (look up)
-static const float kFpPitchMax  = 70.0f;  // steep / top-down (look down)
-
-// Write a flat (distance-independent) pitch into the exploration camera's pitch curve. Raw,
-// unlogged writes (runs per input event); guarded by a resolved config root.
-static void fp_write_pitch(float pitch) {
-    uintptr_t root = g_config_root;
-    if (!root) return;
-    uintptr_t sub = root + kSubblocks[0];  // exploration (controller free-roam camera)
-    for (size_t j = 0; j < 4; j++) *(float*)(sub + kPitchCurveOff[j]) = pitch;
-    for (size_t j = 0; j < 2; j++) { float* l = (float*)(sub + kPitchFlatLimitOff[j]); if (*l > pitch) *l = pitch; }
-}
+static const float kFpPitchMin  = -60.0f;  // look up, well above the horizon (negative = upward)
+static const float kFpPitchMax  = 75.0f;   // steep / top-down (look down)
 
 bool apply_value_tweaks(const Config& cfg) {
     ImageInfo bg3 = find_main_executable();
@@ -215,34 +222,39 @@ bool apply_value_tweaks(const Config& cfg) {
             g_orig[i].minz = *(float*)(sub + kMinZoomOff);
             for (size_t j = 0; j < 4; j++) g_orig[i].pitch[j] = *(float*)(sub + kPitchCurveOff[j]);
             for (size_t j = 0; j < 2; j++) g_orig[i].plimit[j] = *(float*)(sub + kPitchFlatLimitOff[j]);
+            g_orig[i].hdef  = *(float*)(sub + kHeightDefOff);
+            g_orig[i].hctrl = *(float*)(sub + kHeightCtrlOff);
         }
         g_orig_captured = true;
     }
 
-    // First-person is a self-contained mode: it ignores the general zoom/pitch settings entirely.
-    // Only the exploration sub-block is touched (fixed fp_* zoom distances; pitch is driven live by
-    // the input hook + pitch loop). Combat/dialog use their own sub-blocks and stay vanilla.
-    if (cfg.first_person) {
-        g_fp_active = true;
-        g_fp_speed  = fminf(10.0f, fmaxf(0.05f, cfg.fp_pitch_speed));
-        g_fp_invert = cfg.fp_invert_pitch;
-        g_fp_hide_model = cfg.fp_hide_model;
-        if (!g_fp_pitch_init) {
-            g_fp_pitch = fminf(kFpPitchMax, fmaxf(kFpPitchMin, g_orig[0].pitch[0]));
-            g_fp_pitch_init = true;
-        }
+    // Live first-person tuning values (read every tick so config edits apply live). g_fp_active
+    // itself is owned at runtime (startup default + R3 toggle) and is NOT set from cfg here.
+    g_fp_speed     = fminf(30.0f, fmaxf(0.05f, cfg.fp_pitch_speed));
+    g_fp_yaw_speed = fminf(10.0f, fmaxf(0.05f, cfg.fp_yaw_speed));
+    g_fp_invert    = cfg.fp_invert_pitch;
+    g_fp_hide_model = cfg.fp_hide_model;
+
+    // First-person is a self-contained mode: it ignores the general zoom/pitch settings and only
+    // touches the exploration sub-block (fixed fp_* distances + eye height; pitch driven live via
+    // SetRotation). Combat/dialog use their own sub-blocks and stay vanilla.
+    if (g_fp_active) {
         float fpMax = fminf(50.0f, fmaxf(0.2f, cfg.fp_max_zoom));
         float fpMin = fminf(fpMax - 0.05f, fmaxf(0.02f, cfg.fp_min_zoom));  // keep min < max (no black)
+        float raise = fminf(3.0f, fmaxf(-1.0f, cfg.fp_eye_height));         // clamp the eye-height raise
         uintptr_t expl = config_root + kSubblocks[0];
         bool wrote = false;
         wrote |= set_field(expl + kMaxZoomOff, fpMax, "fp max zoom", kSubblocks[0]);
         wrote |= set_field(expl + kMinZoomOff, fpMin, "fp min zoom", kSubblocks[0]);
-        return wrote;  // exploration pitch is owned by the pitch loop; other blocks untouched
+        // Eye height: write vanilla + raise to both the default and controller height mods so it
+        // applies regardless of the controller-height gate.
+        wrote |= set_field(expl + kHeightDefOff,  g_orig[0].hdef  + raise, "fp eye height", kSubblocks[0]);
+        wrote |= set_field(expl + kHeightCtrlOff, g_orig[0].hctrl + raise, "fp eye height ctrl", kSubblocks[0]);
+        return wrote;  // exploration pitch is driven per-frame by SetRotation; other blocks untouched
     }
 
-    g_fp_active = false;
-    g_fp_pitch_init = false;
-
+    // Not first-person (vanilla control): apply the general camera settings, and restore the
+    // exploration eye-height to vanilla in case first-person was just toggled off.
     float maxTarget   = fminf(200.0f, fmaxf(1.0f, cfg.max_zoom));
     float pitchTarget = fminf(89.0f, fmaxf(1.0f, cfg.pitch_deg));
 
@@ -265,6 +277,8 @@ bool apply_value_tweaks(const Config& cfg) {
             wrote |= set_field(sub + kPitchFlatLimitOff[j], t, "pitch limit", kSubblocks[i]);
         }
     }
+    wrote |= set_field(config_root + kSubblocks[0] + kHeightDefOff,  g_orig[0].hdef,  "eye height", kSubblocks[0]);
+    wrote |= set_field(config_root + kSubblocks[0] + kHeightCtrlOff, g_orig[0].hctrl, "eye height ctrl", kSubblocks[0]);
     return wrote;
 }
 
@@ -282,8 +296,12 @@ extern "C" uint8_t* g_cam_gateway = nullptr;
 // (auto-tracking party swaps). (The EntityRef arg is the CAMERA entity, not the character — unused.)
 static const uintptr_t kSetCameraTargetStatic = 0x1030f17f4;
 extern "C" uint8_t* g_pmgr_gateway = nullptr;
-static volatile void*  g_player_manager = nullptr;  // captured by the bind hook
-static volatile int    g_user_id        = 0;        // local user id (short)
+static volatile void*    g_player_manager = nullptr;  // captured by the bind hook
+static volatile int      g_user_id        = 0;        // local user id (short)
+static volatile int      g_bind_settle    = 0;        // frames to skip model-hide after a (re)bind
+static volatile uint64_t g_camera_handle  = 0;        // camera entity (EntityRef arg +0x0)
+static volatile void*    g_camera_world   = nullptr;  // camera entity's world (EntityRef arg +0x8)
+static void*             g_hidden_visual  = nullptr;  // ls::Visual* we currently keep hidden
 
 // Third hook: ecs::…SystemUpdate<ecl::CameraSystem> — a per-frame client camera update. We run the
 // model-hide from here so the engine calls (GetLocalPlayer/GetVisual) happen ON THE GAME THREAD,
@@ -315,6 +333,33 @@ static intptr_t g_slide = 0;  // cached main-executable slide (set at init)
         "ldr x16, [x16, " gwsym "@PAGEOFF]\n"             \
         "br x16\n"
 
+// Post-update variant: run the ORIGINAL first (blr gateway), THEN the handler, then return to the
+// caller. Used so our writes land after the engine's per-frame camera update (which would otherwise
+// overwrite them). Assumes the hooked function returns void (x0 is not preserved as a return value).
+#define CAM_POST_TRAMPOLINE(handler, gwsym)               \
+        "sub sp, sp, #0x120\n"                            \
+        "stp x0, x1, [sp, #0x00]\n"  "stp x2, x3, [sp, #0x10]\n"   \
+        "stp x4, x5, [sp, #0x20]\n"  "stp x6, x7, [sp, #0x30]\n"   \
+        "stp x8, x9, [sp, #0x40]\n"  "stp x10, x11, [sp, #0x50]\n" \
+        "stp x12, x13, [sp, #0x60]\n""stp x14, x15, [sp, #0x70]\n" \
+        "stp x16, x17, [sp, #0x80]\n""str x30, [sp, #0x90]\n"      \
+        "stp q0, q1, [sp, #0xA0]\n"  "stp q2, q3, [sp, #0xC0]\n"   \
+        "stp q4, q5, [sp, #0xE0]\n"  "stp q6, q7, [sp, #0x100]\n"  \
+        "adrp x16, " gwsym "@PAGE\n"                      \
+        "ldr x16, [x16, " gwsym "@PAGEOFF]\n"             \
+        "blr x16\n"                    /* run the original camera update */ \
+        "ldp x0, x1, [sp, #0x00]\n"  "ldr x2, [sp, #0x10]\n"  /* restore its args for the handler */ \
+        "bl " handler "\n"                                \
+        "ldp q6, q7, [sp, #0x100]\n" "ldp q4, q5, [sp, #0xE0]\n"   \
+        "ldp q2, q3, [sp, #0xC0]\n"  "ldp q0, q1, [sp, #0xA0]\n"   \
+        "ldr x30, [sp, #0x90]\n"     "ldp x16, x17, [sp, #0x80]\n" \
+        "ldp x14, x15, [sp, #0x70]\n""ldp x12, x13, [sp, #0x60]\n" \
+        "ldp x10, x11, [sp, #0x50]\n""ldp x8, x9, [sp, #0x40]\n"   \
+        "ldp x6, x7, [sp, #0x30]\n"  "ldp x4, x5, [sp, #0x20]\n"   \
+        "ldp x2, x3, [sp, #0x10]\n"  "ldp x0, x1, [sp, #0x00]\n"   \
+        "add sp, sp, #0x120\n"                            \
+        "ret\n"
+
 // Input hook (first-person only). The right stick's vertical axis normally zooms; in first-person
 // we repurpose it to camera pitch (driven continuously by run_pitch_loop), so here we suppress the
 // zoom itself: on the zoom events (0x68 stick up / 0x69 stick down) we zero the stick magnitude in
@@ -325,25 +370,47 @@ extern "C" void on_camera_input(void* self, void* entref, void* evt) {
     (void)self; (void)entref;
     if (!evt || !g_fp_active) return;
     uint32_t id = 0;
-    if (safe_read((uintptr_t)evt, &id, 4) && (id == 0x68 || id == 0x69)) {
+    if (!safe_read((uintptr_t)evt, &id, 4)) return;
+    if (id == 0x68 || id == 0x69) {
+        // Zoom events: suppress (the right stick's vertical axis drives pitch instead).
         *(float*)((uint8_t*)evt + 0x08) = 0.0f;
         *(float*)((uint8_t*)evt + 0x0c) = 0.0f;
         *(float*)((uint8_t*)evt + 0x14) = 0.0f;
         *(float*)((uint8_t*)evt + 0x18) = 0.0f;
+    } else if (id == 0x6b || id == 0x6c) {
+        // Yaw events (turn left/right): scale the magnitude by the configured horizontal speed.
+        float s = g_fp_yaw_speed;
+        if (s != 1.0f) {
+            *(float*)((uint8_t*)evt + 0x08) *= s;
+            *(float*)((uint8_t*)evt + 0x0c) *= s;
+            *(float*)((uint8_t*)evt + 0x14) *= s;
+            *(float*)((uint8_t*)evt + 0x18) *= s;
+        }
     }
 }
 __attribute__((naked)) static void cam_entry() {
     __asm__ volatile(CAM_TRAMPOLINE("_on_camera_input", "_g_cam_gateway"));
 }
 
-// Capture PlayerManager* (x0) and the local user id (w1) on every camera (re)bind.
+// Capture PlayerManager* (x0), local user id (w1), and the CAMERA entity from the EntityRef arg
+// (x2 → {EntityHandle @ +0x0, EntityWorld* @ +0x8}) on every camera (re)bind.
 extern "C" void on_set_camera_target(void* self, void* userId, void* entityref) {
-    (void)entityref;
     int uid = (int)(short)(intptr_t)userId;
     if (self != g_player_manager || uid != g_user_id)
         log_line("BIND: player_manager=%p user_id=%d", self, uid);
     g_player_manager = self;
     g_user_id = uid;
+    if (entityref) {
+        uint64_t h = 0; uintptr_t w = 0;
+        if (safe_read((uintptr_t)entityref, &h, 8)) g_camera_handle = h;
+        if (safe_read((uintptr_t)entityref + 8, &w, 8)) {
+            // On a world reload the previously hidden visual is freed — forget it (don't restore a
+            // dangling pointer). A same-world party swap keeps it so model_hide_tick can re-show it.
+            if ((void*)w != (void*)g_camera_world) g_hidden_visual = nullptr;
+            g_camera_world = (void*)w;
+        }
+    }
+    g_bind_settle = 150;  // let the world settle (~2.5s) after a (re)bind before touching visuals
 }
 __attribute__((naked)) static void pmgr_entry() {
     __asm__ volatile(CAM_TRAMPOLINE("_on_set_camera_target", "_g_pmgr_gateway"));
@@ -397,73 +464,164 @@ static bool cam_install_detour(uintptr_t static_addr, void (*entry)(), uint8_t**
 static const uintptr_t kGetLocalPlayerFn = 0x1030f371c;
 static const uintptr_t kCharGetVisualFn  = 0x103354d70;
 static const uintptr_t kSetVisibleAllFn  = 0x1062606f8;
+static const uintptr_t kGetGameCamBehFn  = 0x100e45190;  // GetComponent<ecl::GameCameraBehavior>
+static const uintptr_t kSetRotationFn    = 0x103348580;  // ecl::CameraSystem::SetRotation(gcb, pitch°, 0, 0)
 typedef void* (*GetLocalPlayer_fn)(void* pm, short userId);
 typedef void* (*GetVisual_fn)(void* character);
 typedef void  (*SetVisibleAll_fn)(void* visual, bool visible);
+typedef void* (*GetComponent_fn)(void* world, uint64_t handle);
+typedef void  (*SetRotation_fn)(void* gcb, float pitchDeg, bool a, bool b);
 
 static void set_visual_visible(intptr_t slide, void* visual, bool visible) {
     if (!visual) return;
     ((SetVisibleAll_fn)(kSetVisibleAllFn + (uintptr_t)slide))(visual, visible);
 }
 
-// The controlled character's ls::Visual*, or null if not resolvable yet.
+// Resolve the live GameCameraBehavior* for the captured camera entity; null if not ready. Guarded
+// against a freed/mid-rebuild world so the engine call can't fault during save loads.
+static void* resolve_gcb(intptr_t slide) {
+    void* world = (void*)g_camera_world;
+    uint64_t handle = g_camera_handle;
+    if (!world || !handle) return nullptr;
+    uintptr_t probe = 0;
+    if (!safe_read((uintptr_t)world, &probe, 8)) return nullptr;
+    return ((GetComponent_fn)(kGetGameCamBehFn + (uintptr_t)slide))(world, handle);
+}
+
+// Snap the game-camera vertical angle (pitch) to g_fp_pitch (degrees) with no smoothing. The view
+// arm is built from two angles: horizontal at gcb+0xac and vertical at gcb+0x164. We overwrite the
+// vertical angle and call SetRotation with the UNCHANGED horizontal value to rebuild the arm the
+// renderer reads. Called post-update so it's the last write each frame → instant, drift-free.
+static const size_t kGcbHorizOff  = 0xac;    // horizontal angle (what SetRotation's arg sets)
+static const size_t kGcbVertOff   = 0x164;   // vertical angle (pitch)
+static const size_t kGcbModeOff   = 0xa8;    // camera behavior flags; bit0 = combat mode
+static const size_t kCfgSpecialOff = 0x1362; // config byte: nonzero = special camera (dialog/cinematic)
+static void drive_pitch_tick(void* gcb, intptr_t slide) {
+    float horiz = 0;
+    if (!safe_read((uintptr_t)gcb + kGcbHorizOff, &horiz, 4)) return;  // preserve current heading
+    if (g_fp_seed) {  // just engaged: start from the live vertical angle so the view doesn't jump
+        float vert = 0;
+        if (safe_read((uintptr_t)gcb + kGcbVertOff, &vert, 4))
+            g_fp_pitch = fminf(kFpPitchMax, fmaxf(kFpPitchMin, vert));
+        g_fp_seed = false;
+    }
+    *(float*)((uintptr_t)gcb + kGcbVertOff) = g_fp_pitch;              // set vertical angle
+    ((SetRotation_fn)(kSetRotationFn + (uintptr_t)slide))(gcb, horiz, false, false);  // rebuild arm
+}
+
+// True only in normal free-roam: the camera is neither in combat (gcb+0xa8 bit0) nor in a special
+// mode (config+0x1362, used for dialog/cinematic). First-person only engages here; combat and
+// dialog keep BG3's own vanilla cameras.
+static bool fp_free_roam(void* gcb) {
+    uint8_t mode = 0, special = 0;
+    if (!safe_read((uintptr_t)gcb + kGcbModeOff, &mode, 1)) return false;
+    if (g_config_root && !safe_read(g_config_root + kCfgSpecialOff, &special, 1)) return false;
+    return (mode & 1) == 0 && special == 0;
+}
+
+// The controlled character's ls::Visual*, or null if not resolvable yet. Defends against a freed
+// or mid-rebuild PlayerManager during save loads (where the engine calls would fault): the player
+// map (count @ PM+0x134, array @ PM+0x138) and the character's world ref (@ Char+0x30) are all
+// sanity-checked with safe_read before any engine function is called.
 static void* controlled_visual(intptr_t slide) {
     void* pm = (void*)g_player_manager;
     if (!pm) return nullptr;
+    int32_t count = 0; uintptr_t arr = 0;
+    if (!safe_read((uintptr_t)pm + 0x134, &count, 4) || count <= 0 || count > 64) return nullptr;
+    if (!safe_read((uintptr_t)pm + 0x138, &arr, 8) || arr < 0x10000) return nullptr;
     void* ch = ((GetLocalPlayer_fn)(kGetLocalPlayerFn + (uintptr_t)slide))(pm, (short)g_user_id);
     if (!ch) return nullptr;
+    uintptr_t chWorld = 0;
+    if (!safe_read((uintptr_t)ch + 0x30, &chWorld, 8) || chWorld < 0x10000) return nullptr;
     return ((GetVisual_fn)(kCharGetVisualFn + (uintptr_t)slide))(ch);
 }
 
-// Hide the controlled character each frame; when the player swaps, re-show the previously hidden
-// visual first. Re-applied every frame (the visibility cull flag is recomputed by other systems).
-// Honors g_fp_hide_model live: when it's turned off, the currently-hidden model is restored at once.
-static void model_hide_tick(intptr_t slide) {
-    static void* hiddenVisual = nullptr;
-    if (!g_fp_hide_model) {
-        if (hiddenVisual) { set_visual_visible(slide, hiddenVisual, true); hiddenVisual = nullptr; }
+// Hide the controlled character each frame when want_hide; when the player swaps, re-show the
+// previously hidden visual first. Re-applied every frame (the visibility cull flag is recomputed by
+// other systems). When want_hide is false (FP off/toggled off, flag off, or in combat/dialog) it
+// restores the model.
+static void model_hide_tick(bool want_hide, intptr_t slide) {
+    static int restoreFrames = 0;
+    if (!want_hide) {
+        // Restore over a short burst of frames (defeats a single-frame race with the engine's
+        // visibility recompute), then stop touching it so we don't fight e.g. invisibility spells.
+        if (g_hidden_visual) { restoreFrames = 30; g_hidden_visual = nullptr; }
+        if (restoreFrames > 0) {
+            void* v = controlled_visual(slide);
+            if (v) set_visual_visible(slide, v, true);
+            restoreFrames--;
+        }
         return;
     }
+    restoreFrames = 0;
     void* v = controlled_visual(slide);
-    if (v != hiddenVisual) {
-        if (hiddenVisual) set_visual_visible(slide, hiddenVisual, true);  // restore previous
-        hiddenVisual = v;
+    if (v != g_hidden_visual) {
+        if (g_hidden_visual) set_visual_visible(slide, g_hidden_visual, true);  // restore previous on swap
+        g_hidden_visual = v;
     }
     if (v) set_visual_visible(slide, v, false);
 }
 
-// Per-frame camera-update hook — runs the model-hide on the game thread (in sync with the ECS).
+// Per-frame camera-update hook (POST-update): drives the pitch (SetRotation, last write before
+// render → instant) and the model-hide, on the game thread. Skips a settle window after a (re)bind.
 extern "C" void on_camera_update(void* x0, void* x1, void* x2) {
     (void)x0; (void)x1; (void)x2;
-    if (g_fp_active) model_hide_tick(g_slide);
+    // "World ready" gate: only call engine functions once the camera-config object resolves cleanly
+    // (a cheap, fault-free proxy for "we're in a stable, loaded world"). This holds off during the
+    // long load/teardown windows where the ECS is half-built and the calls would crash.
+    if (!g_config_root || !config_root_live(g_config_root)) return;
+    if (g_bind_settle > 0) { g_bind_settle--; return; }
+    void* gcb = resolve_gcb(g_slide);
+    // Engage first-person only when enabled AND the camera is in normal free-roam; combat/dialog
+    // keep BG3's vanilla cameras (their own config sub-blocks stay untouched).
+    bool engaged = g_fp_active && gcb && fp_free_roam(gcb);
+    if (engaged) drive_pitch_tick(gcb, g_slide);
+    model_hide_tick(engaged && g_fp_hide_model, g_slide);  // restores the model when not engaged
 }
 __attribute__((naked)) static void camupd_entry() {
-    __asm__ volatile(CAM_TRAMPOLINE("_on_camera_update", "_g_camupd_gateway"));
+    __asm__ volatile(CAM_POST_TRAMPOLINE("_on_camera_update", "_g_camupd_gateway"));
 }
 
 // Continuous first-person pitch driver. OnInputEvent only fires on discrete stick events, so it
 // can't produce smooth motion while the stick is held. This ~60 fps loop reads the live right-stick
-// Y directly from the connected controller (GameController framework) and drives the pitch curve
-// continuously whenever first-person is engaged. The input hook still suppresses the zoom action.
+// Y directly from the connected controller (GameController framework) and accumulates the desired
+// pitch angle; the per-frame camera hook snaps the live camera to it (drive_pitch_tick).
 static void run_pitch_loop() {
     [NSThread detachNewThreadWithBlock:^{
         const float kDeadzone = 0.15f;   // ignore tiny stick noise
-        const float kRate     = 0.9f;    // degrees per unit stick per tick (~54°/s at full)
+        const float kRate     = 0.9f;    // degrees per unit stick per tick at speed 1 (~54°/s)
+        bool prevR3 = false;             // previous R3 (right-stick click) state, for edge detection
+        int  tapWindow = 0;              // frames left to land the 2nd tap of a double-tap
         while (true) {
-            if (g_fp_active) {
-                float y = 0.0f;  // strongest right-stick Y across connected controllers
-                for (GCController* c in [GCController controllers]) {
-                    GCExtendedGamepad* gp = c.extendedGamepad;
-                    if (!gp) continue;
-                    float v = gp.rightThumbstick.yAxis.value;
-                    if (fabsf(v) > fabsf(y)) y = v;
+            float y = 0.0f;              // strongest right-stick Y across connected controllers
+            bool  r3 = false;            // any controller's R3 pressed
+            for (GCController* c in [GCController controllers]) {
+                GCExtendedGamepad* gp = c.extendedGamepad;
+                if (!gp) continue;
+                float v = gp.rightThumbstick.yAxis.value;
+                if (fabsf(v) > fabsf(y)) y = v;
+                if (gp.rightThumbstickButton && gp.rightThumbstickButton.pressed) r3 = true;
+            }
+
+            // Double-tap R3 toggles first-person at runtime (drop back to vanilla control anytime).
+            if (r3 && !prevR3) {                     // press edge = one tap
+                if (tapWindow > 0) {                 // second tap in time → toggle
+                    tapWindow = 0;
+                    bool now = !g_fp_active;
+                    if (now) g_fp_seed = true;       // seed pitch from live angle on the game thread
+                    g_fp_active = now;
+                    log_line("R3 double-tap: first_person -> %s", now ? "on" : "off");
+                } else {
+                    tapWindow = 25;                  // ~0.4 s to land the second tap
                 }
-                if (fabsf(y) > kDeadzone) {
-                    float dir = g_fp_invert ? +1.0f : -1.0f;  // stick up (y>0) => look up => flatter
-                    g_fp_pitch = fminf(kFpPitchMax, fmaxf(kFpPitchMin,
-                                       g_fp_pitch + dir * y * g_fp_speed * kRate));
-                    fp_write_pitch(g_fp_pitch);
-                }
+            }
+            prevR3 = r3;
+            if (tapWindow > 0) tapWindow--;
+
+            if (g_fp_active && fabsf(y) > kDeadzone) {
+                float dir = g_fp_invert ? +1.0f : -1.0f;  // stick up (y>0) => look up
+                g_fp_pitch = fminf(kFpPitchMax, fmaxf(kFpPitchMin,
+                                   g_fp_pitch + dir * y * g_fp_speed * kRate));
             }
             [NSThread sleepForTimeInterval:1.0 / 60.0];
         }
@@ -480,7 +638,9 @@ void run_patcher() {
                 applied = true;
                 log_line("Camera tweaks applied.");
             }
-            [NSThread sleepForTimeInterval:applied ? 2.0 : 1.0];
+            // Poll fairly often so config edits and the R3 first-person toggle (which flips between
+            // the fp_* zoom and the normal zoom) apply almost immediately.
+            [NSThread sleepForTimeInterval:applied ? 0.3 : 1.0];
         }
     }];
 }
@@ -493,29 +653,23 @@ static void bg3zoom_init() {
     using namespace bg3zoom;
 
     Config cfg = load_config();
-    if (cfg.first_person)
-        log_line("BG3MacCameraTweaks 0.5  first_person=on  fp_zoom=%.2f..%.2f pitch_speed=%.1f invert=%s",
-                 cfg.fp_min_zoom, cfg.fp_max_zoom, cfg.fp_pitch_speed, cfg.fp_invert_pitch ? "yes" : "no");
-    else
-        log_line("BG3MacCameraTweaks 0.5  max_zoom=%.1f min_zoom=%s(%.1f) unlock_pitch=%s(%.1f)",
-                 cfg.max_zoom,
-                 cfg.min_zoom_enable ? "on" : "off", cfg.min_zoom,
-                 cfg.unlock_pitch ? "on" : "off", cfg.pitch_deg);
+    g_fp_active = cfg.first_person;   // startup default; R3 double-tap toggles it at runtime
+    log_line("BG3MacCameraTweaks 0.6  first_person=%s (R3 double-tap toggles)  max_zoom=%.1f fp_zoom=%.2f..%.2f",
+             cfg.first_person ? "on" : "off", cfg.max_zoom, cfg.fp_min_zoom, cfg.fp_max_zoom);
 
     ImageInfo bg3 = find_main_executable();
     if (!bg3.valid) { log_line("ERROR: main executable not found."); return; }
     g_slide = bg3.slide;
     log_line("Host: %s (slide 0x%lx)", bg3.path ? bg3.path : "?", (unsigned long)bg3.slide);
 
-    // First-person hooks (installed once at load — toggling first_person needs a game restart):
-    //  - input hook suppresses the zoom so the right stick can drive pitch;
-    //  - camera-bind hook captures the PlayerManager + user id (who is controlled);
-    //  - per-frame camera-update hook hides the controlled model on the game thread.
-    if (cfg.first_person) {
-        cam_install_detour(kCameraOnInputStatic, cam_entry, &g_cam_gateway);
-        cam_install_detour(kSetCameraTargetStatic, pmgr_entry, &g_pmgr_gateway);
-        cam_install_detour(kCameraUpdateStatic, camupd_entry, &g_camupd_gateway);
-    }
+    // First-person hooks — installed unconditionally so first-person can be toggled at runtime
+    // (R3 double-tap). They no-op while first-person is disengaged:
+    //  - input hook suppresses zoom (→ pitch) and scales yaw;
+    //  - camera-bind hook captures the PlayerManager + controlled/camera entities;
+    //  - per-frame camera-update hook drives pitch (SetRotation) and hides the controlled model.
+    cam_install_detour(kCameraOnInputStatic, cam_entry, &g_cam_gateway);
+    cam_install_detour(kSetCameraTargetStatic, pmgr_entry, &g_pmgr_gateway);
+    cam_install_detour(kCameraUpdateStatic, camupd_entry, &g_camupd_gateway);
 
     run_pitch_loop();
     run_patcher();

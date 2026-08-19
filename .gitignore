@@ -5,4 +5,8 @@ build/
 .idea/
 
 # built mod package (BG3 Mod Loader)
-bg3zoom.mod
+*.mod
+
+# BG3's own logs, written into the working dir when the game runs from here
+gold.*.log
+network.*.log
