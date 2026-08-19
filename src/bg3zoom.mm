@@ -17,7 +17,6 @@
 #include <unistd.h>
 #include <vector>
 #include <cmath>
-#include <ctime>
 
 namespace bg3zoom {
 
@@ -196,15 +195,6 @@ static void fp_write_pitch(float pitch) {
     for (size_t j = 0; j < 2; j++) { float* l = (float*)(sub + kPitchFlatLimitOff[j]); if (*l > pitch) *l = pitch; }
 }
 
-// Whether first-person ZOOM-PINNING should run. Kept DISABLED on purpose: pinning max_zoom to a
-// tiny value defeats BG3's camera-collision (camera can't push out of geometry) and the screen
-// goes black. First-person instead keeps the normal zoom range and repurposes the vertical stick
-// to drive pitch (see g_fp_active / on_camera_input); use a low min_zoom for a close view.
-static bool first_person_should_engage(const Config& cfg) {
-    (void)cfg;
-    return false;
-}
-
 bool apply_value_tweaks(const Config& cfg) {
     ImageInfo bg3 = find_main_executable();
     if (!bg3.valid) return false;
@@ -218,17 +208,6 @@ bool apply_value_tweaks(const Config& cfg) {
         return false;
     }
 
-    // RE poke tool: write one arbitrary config field so we can locate camera fields in game.
-    if (cfg.poke_offset >= 0 && cfg.poke_offset + 4 <= 0x1000) {
-        float* f = (float*)(config_root + (size_t)cfg.poke_offset);
-        static int lastOff = -1; static float lastVal = 0;
-        if (cfg.poke_offset != lastOff || cfg.poke_value != lastVal) {
-            log_line("POKE +0x%03x: %.4f -> %.4f", cfg.poke_offset, (double)*f, (double)cfg.poke_value);
-            lastOff = cfg.poke_offset; lastVal = cfg.poke_value;
-        }
-        *f = cfg.poke_value;
-    }
-
     if (!g_orig_captured) {
         for (size_t i = 0; i < kNumSub; i++) {
             uintptr_t sub = config_root + kSubblocks[i];
@@ -239,162 +218,52 @@ bool apply_value_tweaks(const Config& cfg) {
         g_orig_captured = true;
     }
 
-    // Mirror first-person config into the shared state the input hook reads. Seed the driven pitch
-    // from the vanilla exploration angle on first engage; reset the seed when the flag turns off.
-    g_fp_active = cfg.first_person;
-    g_fp_speed  = fminf(10.0f, fmaxf(0.05f, cfg.fp_pitch_speed));
-    g_fp_invert = cfg.fp_invert_pitch;
+    // First-person is a self-contained mode: it ignores the general zoom/pitch settings entirely.
+    // Only the exploration sub-block is touched (fixed fp_* zoom distances; pitch is driven live by
+    // the input hook + pitch loop). Combat/dialog use their own sub-blocks and stay vanilla.
     if (cfg.first_person) {
+        g_fp_active = true;
+        g_fp_speed  = fminf(10.0f, fmaxf(0.05f, cfg.fp_pitch_speed));
+        g_fp_invert = cfg.fp_invert_pitch;
         if (!g_fp_pitch_init) {
             g_fp_pitch = fminf(kFpPitchMax, fmaxf(kFpPitchMin, g_orig[0].pitch[0]));
             g_fp_pitch_init = true;
         }
-    } else {
-        g_fp_pitch_init = false;
+        float fpMax = fminf(50.0f, fmaxf(0.2f, cfg.fp_max_zoom));
+        float fpMin = fminf(fpMax - 0.05f, fmaxf(0.02f, cfg.fp_min_zoom));  // keep min < max (no black)
+        uintptr_t expl = config_root + kSubblocks[0];
+        bool wrote = false;
+        wrote |= set_field(expl + kMaxZoomOff, fpMax, "fp max zoom", kSubblocks[0]);
+        wrote |= set_field(expl + kMinZoomOff, fpMin, "fp min zoom", kSubblocks[0]);
+        return wrote;  // exploration pitch is owned by the pitch loop; other blocks untouched
     }
+
+    g_fp_active = false;
+    g_fp_pitch_init = false;
 
     float maxTarget   = fminf(200.0f, fmaxf(1.0f, cfg.max_zoom));
     float pitchTarget = fminf(89.0f, fmaxf(1.0f, cfg.pitch_deg));
-
-    // First-person: pin the camera at a fixed close distance (max == min) so it can't be zoomed
-    // out. Clamp away from 0 to avoid degenerate camera behaviour. Pitch is left at vanilla here
-    // (the controller/engine drives it; free vertical look is Task 3).
-    bool fp = first_person_should_engage(cfg);
-    float fpDist = fminf(20.0f, fmaxf(0.05f, cfg.fp_distance));
 
     bool wrote = false;
     for (size_t i = 0; i < kNumSub; i++) {
         uintptr_t sub = config_root + kSubblocks[i];
 
-        wrote |= set_field(sub + kMaxZoomOff, fp ? fpDist : maxTarget, "max zoom", kSubblocks[i]);
+        wrote |= set_field(sub + kMaxZoomOff, maxTarget, "max zoom", kSubblocks[i]);
 
-        if (fp) {
-            wrote |= set_field(sub + kMinZoomOff, fpDist, "fp min zoom", kSubblocks[i]);
-        } else {
-            float minTarget = cfg.min_zoom_enable ? cfg.min_zoom : g_orig[i].minz;
-            if (minTarget > 0.0f && minTarget < maxTarget)
-                wrote |= set_field(sub + kMinZoomOff, minTarget, "min zoom", kSubblocks[i]);
+        float minTarget = cfg.min_zoom_enable ? cfg.min_zoom : g_orig[i].minz;
+        if (minTarget > 0.0f && minTarget < maxTarget)
+            wrote |= set_field(sub + kMinZoomOff, minTarget, "min zoom", kSubblocks[i]);
+
+        for (size_t j = 0; j < 4; j++) {
+            float t = cfg.unlock_pitch ? pitchTarget : g_orig[i].pitch[j];
+            wrote |= set_field(sub + kPitchCurveOff[j], t, "pitch", kSubblocks[i]);
         }
-
-        // In first-person the input hook drives the exploration pitch every frame; don't fight it
-        // here (also avoids log spam). Other sub-blocks and the non-FP path stay as before.
-        if (!(g_fp_active && i == 0)) {
-            for (size_t j = 0; j < 4; j++) {
-                float t = (cfg.unlock_pitch && !fp) ? pitchTarget : g_orig[i].pitch[j];
-                wrote |= set_field(sub + kPitchCurveOff[j], t, "pitch", kSubblocks[i]);
-            }
-            for (size_t j = 0; j < 2; j++) {
-                float t = (cfg.unlock_pitch && !fp) ? fminf(g_orig[i].plimit[j], pitchTarget) : g_orig[i].plimit[j];
-                wrote |= set_field(sub + kPitchFlatLimitOff[j], t, "pitch limit", kSubblocks[i]);
-            }
+        for (size_t j = 0; j < 2; j++) {
+            float t = cfg.unlock_pitch ? fminf(g_orig[i].plimit[j], pitchTarget) : g_orig[i].plimit[j];
+            wrote |= set_field(sub + kPitchFlatLimitOff[j], t, "pitch limit", kSubblocks[i]);
         }
     }
     return wrote;
-}
-
-// Diagnostic (env BG3ZOOM_DUMP=1): dump the camera config object as offset:value so we can
-// locate the controller-camera fields (target-height, distances) and any collision/culling
-// toggle. Dumps finite floats and 0/1 byte flags across a window; also snapshots the same
-// window so a second run can be diffed (values that change identify live/current fields).
-static void dump_camera_config(uintptr_t root) {
-    const size_t kWindow = 0xE00;  // covers past the special sub-block (0xc80)
-    log_line("=== CAMERA CONFIG DUMP @ 0x%lx (offset: value) ===", root);
-    for (size_t off = 0; off + 4 <= kWindow; off += 4) {
-        float v = 0; if (!safe_read(root + off, &v, 4)) continue;
-        if (v == 0.0f) continue;
-        if (!(v > -1e6f && v < 1e6f)) continue;   // finite, plausible
-        // flag which known sub-block (if any) this offset falls in, for orientation
-        const char* blk = "";
-        if (off >= 0x7c4 && off < 0x958) blk = " [expl]";
-        else if (off >= 0x958 && off < 0xc80) blk = " [combat]";
-        else if (off >= 0xc80) blk = " [special]";
-        log_line("  +0x%03zx = %.4f%s", off, (double)v, blk);
-    }
-    log_line("=== END DUMP ===");
-}
-
-// --- camera-value locator (diagnostic diff-scanner) -----------------------------------------
-// Finds the live camera value(s) the player moves. Crash-proof: never dereferences a stored raw
-// pointer (regions get freed between snapshots). Baseline copies each writable region's bytes;
-// each diff re-reads regions via mach_vm_read_overwrite (returns an error instead of faulting on
-// a freed region) and keeps the offsets that changed/stayed. After the first diff we hold a small
-// candidate list; further diffs re-read only those (still via the safe region-bulk path).
-struct Cand { uintptr_t addr; float val; };
-struct Region { uintptr_t start; size_t size; std::vector<uint8_t> snap; };
-static std::vector<Region> g_scan_regions;   // held only between baseline and the first diff
-static std::vector<Cand>   g_scan_cands;
-
-// Bulk-read [start,size) into buf (resized). False if the region is no longer fully readable.
-static bool read_region(uintptr_t start, size_t size, std::vector<uint8_t>& buf) {
-    buf.resize(size);
-    mach_vm_size_t got = 0;
-    kern_return_t kr = mach_vm_read_overwrite(mach_task_self(), start, size,
-                                              (mach_vm_address_t)buf.data(), &got);
-    if (kr != KERN_SUCCESS || got < size) return false;
-    return true;
-}
-
-static void camera_scan(int cmd, float lo, float hi, float delta) {
-    const mach_vm_size_t kMaxRegion = 64ull << 20;      // skip giant asset arenas
-    const size_t kMaxTotal = 1200ull << 20;             // cap baseline snapshot memory (~1.2GB)
-
-    if (cmd == 1) {
-        g_scan_regions.clear(); g_scan_cands.clear();
-        mach_vm_address_t addr = 0; size_t total = 0;
-        while (total < kMaxTotal) {
-            mach_vm_size_t size = 0; vm_region_basic_info_data_64_t info;
-            mach_msg_type_number_t cnt = VM_REGION_BASIC_INFO_COUNT_64; mach_port_t obj;
-            if (mach_vm_region(mach_task_self(), &addr, &size, VM_REGION_BASIC_INFO_64,
-                               (vm_region_info_t)&info, &cnt, &obj) != KERN_SUCCESS) break;
-            uintptr_t start = (uintptr_t)addr; addr += size;
-            if (!(info.protection & VM_PROT_WRITE) || !(info.protection & VM_PROT_READ)) continue;
-            if (size < 0x1000 || size > kMaxRegion) continue;
-            Region r; r.start = start; r.size = (size_t)size;
-            if (!read_region(start, r.size, r.snap)) continue;
-            total += r.size;
-            g_scan_regions.push_back(std::move(r));
-        }
-        log_line("SCAN baseline: %zu regions, %zu MB%s", g_scan_regions.size(), total >> 20,
-                 total >= kMaxTotal ? " (CAP hit)" : "");
-        return;
-    }
-    if (cmd != 2 && cmd != 3) return;
-
-    std::vector<Cand> keep;
-    std::vector<uint8_t> buf;
-    if (!g_scan_regions.empty()) {
-        // First diff: compare each region snapshot against a fresh bulk read.
-        for (auto& r : g_scan_regions) {
-            if (!read_region(r.start, r.size, buf)) continue;   // region gone — skip, no crash
-            size_t n = r.size & ~size_t(3);
-            for (size_t o = 0; o + 4 <= n; o += 4) {
-                float cur, old; memcpy(&cur, buf.data() + o, 4); memcpy(&old, r.snap.data() + o, 4);
-                if (!(cur >= lo && cur <= hi) || cur == 0.0f) continue;
-                bool changed = fabsf(cur - old) >= delta;
-                if ((cmd == 2) == changed) keep.push_back({ r.start + o, cur });
-            }
-        }
-        // Anti-collapse: if nothing matched, keep the snapshot and let the user retry (they
-        // likely hadn't moved yet, or delta is too high). Never destroy the baseline on 0.
-        if (keep.empty()) { log_line("SCAN %s: 0 matched — baseline kept, retry (rotate more / lower scan_delta)",
-                                     cmd == 2 ? "changed" : "unchanged"); return; }
-        g_scan_regions.clear();   // free the big snapshot; from now on we track candidates
-    } else {
-        // Later diffs: re-read each candidate (safe, per-candidate).
-        for (auto& c : g_scan_cands) {
-            float cur; if (!safe_read(c.addr, &cur, 4)) continue;
-            if (!(cur >= lo && cur <= hi)) continue;
-            bool changed = fabsf(cur - c.val) >= delta;
-            if ((cmd == 2) == changed) keep.push_back({ c.addr, cur });
-        }
-        // Anti-collapse: a mistimed step (no movement) would zero the set irreversibly — skip it.
-        if (keep.empty()) { log_line("SCAN %s: 0 matched — set kept, retry (rotate more / lower scan_delta)",
-                                     cmd == 2 ? "changed" : "unchanged"); return; }
-    }
-    g_scan_cands.swap(keep);
-    log_line("SCAN %s: %zu candidates remain", cmd == 2 ? "changed" : "unchanged", g_scan_cands.size());
-    if (g_scan_cands.size() <= 64)
-        for (auto& c : g_scan_cands) log_line("   0x%lx = %.4f", (unsigned long)c.addr, (double)c.val);
 }
 
 // --- minimal arm64 inline hook (ported from the BG3HueSync injector) -------------------------
@@ -427,36 +296,22 @@ extern "C" uint8_t* g_cam_gateway = nullptr;
         "ldr x16, [x16, " gwsym "@PAGEOFF]\n"             \
         "br x16\n"
 
-// Input hook. In first-person it redirects the right stick's vertical zoom (event 0x68 up /
-// 0x69 down) to camera pitch and suppresses the zoom. Otherwise (or for other events) it just
-// observes — a throttled dump used to identify events while reverse-engineering.
-//   Event layout (reverse-engineered): +0x00 event id, +0x08/+0x0c stick magnitude (duplicated),
-//   +0x14/+0x18 a second magnitude pair. Zoom in/out = 0x68/0x69, yaw left/right = 0x6c/0x6b.
+// Input hook (first-person only). The right stick's vertical axis normally zooms; in first-person
+// we repurpose it to camera pitch (driven continuously by run_pitch_loop), so here we suppress the
+// zoom itself: on the zoom events (0x68 stick up / 0x69 stick down) we zero the stick magnitude in
+// the event before the original handler runs. Yaw (0x6b/0x6c) and all other events pass through.
+//   Event layout (reverse-engineered): +0x00 event id, +0x08/+0x0c and +0x14/+0x18 hold the stick
+//   magnitude (each duplicated). See tools/re_notes.md.
 extern "C" void on_camera_input(void* self, void* entref, void* evt) {
     (void)self; (void)entref;
-    if (!evt) return;
-
-    if (g_fp_active) {
-        uint32_t id = 0;
-        if (safe_read((uintptr_t)evt, &id, 4) && (id == 0x68 || id == 0x69)) {
-            // Zoom is repurposed to pitch (driven continuously by run_pitch_loop). Suppress the
-            // zoom action by zeroing both magnitude pairs in the event before the original runs.
-            *(float*)((uint8_t*)evt + 0x08) = 0.0f;
-            *(float*)((uint8_t*)evt + 0x0c) = 0.0f;
-            *(float*)((uint8_t*)evt + 0x14) = 0.0f;
-            *(float*)((uint8_t*)evt + 0x18) = 0.0f;
-        }
-        return;  // in first-person, don't spend cycles on observe logging
+    if (!evt || !g_fp_active) return;
+    uint32_t id = 0;
+    if (safe_read((uintptr_t)evt, &id, 4) && (id == 0x68 || id == 0x69)) {
+        *(float*)((uint8_t*)evt + 0x08) = 0.0f;
+        *(float*)((uint8_t*)evt + 0x0c) = 0.0f;
+        *(float*)((uint8_t*)evt + 0x14) = 0.0f;
+        *(float*)((uint8_t*)evt + 0x18) = 0.0f;
     }
-
-    static int n = 0;
-    if ((n++ % 8) != 0) return;
-    uint32_t w[8];
-    if (!safe_read((uintptr_t)evt, w, sizeof w)) return;
-    float v08, v14; memcpy(&v08, &w[2], 4); memcpy(&v14, &w[5], 4);
-    time_t t = time(nullptr); struct tm tm; localtime_r(&t, &tm);
-    log_line("%02d:%02d:%02d CAMINPUT id=0x%02x val=%.3f (+14=%.3f)",
-             tm.tm_hour, tm.tm_min, tm.tm_sec, w[0], (double)v08, (double)v14);
 }
 __attribute__((naked)) static void cam_entry() {
     __asm__ volatile(CAM_TRAMPOLINE("_on_camera_input", "_g_cam_gateway"));
@@ -531,30 +386,12 @@ static void run_pitch_loop() {
 void run_patcher() {
     [NSThread detachNewThreadWithBlock:^{
         bool applied = false;
-        bool dumped = false;
-        int lastScan = 0;
-        const bool dump = getenv("BG3ZOOM_DUMP") != nullptr;
         while (true) {
             // Re-read config.toml every tick so edits apply live, without restarting.
             Config cfg = load_config();
             if (apply_value_tweaks(cfg) && !applied) {
                 applied = true;
                 log_line("Camera tweaks applied.");
-            }
-            if (dump && applied && !dumped) {
-                ImageInfo bg3 = find_main_executable();
-                uintptr_t root = bg3.valid ? resolve_config_root(bg3.slide) : 0;
-                if (root) { dump_camera_config(root); dumped = true; }
-            }
-            // Camera-value locator: run a scan step whenever `scan` changes to a new command.
-            // Simple stepping (each new value triggers once): 1 = baseline; a positive number
-            // (2,3,4,...) = "changed" (use after MOVING the camera); a negative number (-2,-3,...)
-            // = "unchanged" (use after HOLDING perfectly still). Pitch survives both.
-            if (cfg.scan != lastScan) {
-                lastScan = cfg.scan;
-                if (cfg.scan == 1)      camera_scan(1, cfg.scan_lo, cfg.scan_hi, cfg.scan_delta);
-                else if (cfg.scan >= 2) camera_scan(2, cfg.scan_lo, cfg.scan_hi, cfg.scan_delta);
-                else if (cfg.scan <= -2) camera_scan(3, cfg.scan_lo, cfg.scan_hi, cfg.scan_delta);
             }
             [NSThread sleepForTimeInterval:applied ? 2.0 : 1.0];
         }
@@ -569,18 +406,22 @@ static void bg3zoom_init() {
     using namespace bg3zoom;
 
     Config cfg = load_config();
-    log_line("BG3MacZoom 0.3  max_zoom=%.1f min_zoom=%s(%.1f) unlock_pitch=%s(%.1f)",
-             cfg.max_zoom,
-             cfg.min_zoom_enable ? "on" : "off", cfg.min_zoom,
-             cfg.unlock_pitch ? "on" : "off", cfg.pitch_deg);
+    if (cfg.first_person)
+        log_line("BG3MacZoom 0.4  first_person=on  fp_zoom=%.2f..%.2f pitch_speed=%.1f invert=%s",
+                 cfg.fp_min_zoom, cfg.fp_max_zoom, cfg.fp_pitch_speed, cfg.fp_invert_pitch ? "yes" : "no");
+    else
+        log_line("BG3MacZoom 0.4  max_zoom=%.1f min_zoom=%s(%.1f) unlock_pitch=%s(%.1f)",
+                 cfg.max_zoom,
+                 cfg.min_zoom_enable ? "on" : "off", cfg.min_zoom,
+                 cfg.unlock_pitch ? "on" : "off", cfg.pitch_deg);
 
     ImageInfo bg3 = find_main_executable();
     if (!bg3.valid) { log_line("ERROR: main executable not found."); return; }
     log_line("Host: %s (slide 0x%lx)", bg3.path ? bg3.path : "?", (unsigned long)bg3.slide);
 
-    // Camera input hook: drives pitch from the right stick in first-person (or observes, env-gated,
-    // during RE). Installed once at load — enabling first_person needs a game restart.
-    if (cfg.first_person || getenv("BG3ZOOM_CAMHOOK"))
+    // First-person camera input hook (suppresses the zoom so the stick can drive pitch). Installed
+    // once at load — enabling/disabling first_person needs a game restart.
+    if (cfg.first_person)
         cam_install_detour(kCameraOnInputStatic, cam_entry, &g_cam_gateway);
 
     run_pitch_loop();

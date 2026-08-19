@@ -8,10 +8,8 @@
 Config config_defaults() {
     return Config{ /*max_zoom*/30.0f, /*min_zoom_enable*/false, /*min_zoom*/1.5f,
                    /*unlock_pitch*/false, /*pitch_deg*/20.0f,
-                   /*first_person*/false, /*fp_distance*/0.15f, /*fp_eye_height*/1.0f,
-                   /*fp_pitch_speed*/1.0f, /*fp_invert_pitch*/false,
-                   /*poke_offset*/-1, /*poke_value*/0.0f,
-                   /*scan*/0, /*scan_lo*/-6.3f, /*scan_hi*/6.3f, /*scan_delta*/0.05f };
+                   /*first_person*/false, /*fp_min_zoom*/0.1f, /*fp_max_zoom*/1.0f,
+                   /*fp_pitch_speed*/1.0f, /*fp_invert_pitch*/false };
 }
 
 static void trim(char*& s, char*& end) {
@@ -32,15 +30,6 @@ static void parse_bool(const char* v, bool& out) {
     if (!strcasecmp(v, "true")  || !strcmp(v, "1")) out = true;
     else if (!strcasecmp(v, "false") || !strcmp(v, "0")) out = false;
     // anything else: leave unchanged
-}
-
-// Like parse_float but allows >= 0 (fp_distance / fp_eye_height / fp_pitch_speed may be 0).
-static bool parse_float_nonneg(const char* v, float& out) {
-    char* end = nullptr;
-    float f = strtof(v, &end);
-    if (end == v || f < 0.0f) return false;
-    out = f;
-    return true;
 }
 
 void config_parse_string(const char* text, Config& cfg) {
@@ -67,16 +56,10 @@ void config_parse_string(const char* text, Config& cfg) {
                 else if (!strcmp(k, "min_zoom_enable")) parse_bool(v, cfg.min_zoom_enable);
                 else if (!strcmp(k, "unlock_pitch"))    parse_bool(v, cfg.unlock_pitch);
                 else if (!strcmp(k, "first_person"))    parse_bool(v, cfg.first_person);
-                else if (!strcmp(k, "fp_distance"))     parse_float_nonneg(v, cfg.fp_distance);
-                else if (!strcmp(k, "fp_eye_height"))   parse_float_nonneg(v, cfg.fp_eye_height);
-                else if (!strcmp(k, "fp_pitch_speed"))  parse_float_nonneg(v, cfg.fp_pitch_speed);
+                else if (!strcmp(k, "fp_min_zoom"))     parse_float(v, cfg.fp_min_zoom);
+                else if (!strcmp(k, "fp_max_zoom"))     parse_float(v, cfg.fp_max_zoom);
+                else if (!strcmp(k, "fp_pitch_speed"))  parse_float(v, cfg.fp_pitch_speed);
                 else if (!strcmp(k, "fp_invert_pitch")) parse_bool(v, cfg.fp_invert_pitch);
-                else if (!strcmp(k, "poke_offset"))     cfg.poke_offset = (int)strtol(v, nullptr, 0);
-                else if (!strcmp(k, "poke_value"))      { char* e=nullptr; float f=strtof(v,&e); if (e!=v) cfg.poke_value=f; }
-                else if (!strcmp(k, "scan"))            cfg.scan = (int)strtol(v, nullptr, 0);
-                else if (!strcmp(k, "scan_lo"))         { char* e=nullptr; float f=strtof(v,&e); if (e!=v) cfg.scan_lo=f; }
-                else if (!strcmp(k, "scan_hi"))         { char* e=nullptr; float f=strtof(v,&e); if (e!=v) cfg.scan_hi=f; }
-                else if (!strcmp(k, "scan_delta"))      { char* e=nullptr; float f=strtof(v,&e); if (e!=v) cfg.scan_delta=f; }
             }
         }
         if (!nl) break;
@@ -143,13 +126,14 @@ Config load_config() {
                 "unlock_pitch    = false\n"
                 "pitch_deg       = 20.0\n"
                 "\n"
-                "# First-person view (controller mode only). When on, the controller camera is\n"
-                "# pinned at first-person distance (not zoomable), your own character model is\n"
-                "# hidden, and the right stick's vertical axis looks up/down instead of zooming.\n"
-                "# Has no effect with mouse/keyboard. Leave false for the normal camera.\n"
+                "# First-person view (controller mode only), a self-contained mode. When on, ALL of\n"
+                "# the settings above are ignored: the exploration camera is fixed to the fp_* zoom\n"
+                "# distances below and the right stick's vertical axis looks up/down (camera pitch)\n"
+                "# instead of zooming. Enabling/disabling needs a game restart. Combat and dialog\n"
+                "# cameras are unaffected. Has no effect with mouse/keyboard.\n"
                 "first_person    = false\n"
-                "fp_distance     = 0.15\n"   // fixed camera distance in first-person (0 = closest)
-                "fp_eye_height   = 1.0\n"    // eye-height adjustment (higher = look from higher)
+                "fp_min_zoom     = 0.1\n"    // fixed first-person min distance (keep > 0)
+                "fp_max_zoom     = 1.0\n"    // fixed first-person view distance (smaller = closer)
                 "fp_pitch_speed  = 1.0\n"    // vertical-look sensitivity
                 "fp_invert_pitch = false\n",
                 w);
