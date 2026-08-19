@@ -16,6 +16,7 @@ struct Config {
     float fp_max_zoom;      // fixed first-person max distance (effectively the view distance); default 1.0
     float fp_pitch_speed;   // vertical-look sensitivity; default 1.0
     bool  fp_invert_pitch;  // invert vertical look; default false
+    bool  fp_hide_model;    // hide the controlled character's own model; default true
 };
 
 Config config_defaults();

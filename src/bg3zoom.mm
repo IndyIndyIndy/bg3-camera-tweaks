@@ -28,7 +28,7 @@ static pthread_mutex_t g_log_mtx = PTHREAD_MUTEX_INITIALIZER;
 static const char* log_path() {
     static char path[1024];
     const char* home = getenv("HOME");
-    snprintf(path, sizeof(path), "%s/Library/Logs/BG3MacZoom.log", home ? home : "/tmp");
+    snprintf(path, sizeof(path), "%s/Library/Logs/BG3MacCameraTweaks.log", home ? home : "/tmp");
     return path;
 }
 
@@ -180,6 +180,7 @@ static volatile bool  g_fp_active     = false;  // mirrors cfg.first_person (set
 static volatile float g_fp_pitch      = 40.0f;  // current driven pitch, degrees
 static volatile float g_fp_speed      = 1.0f;   // sensitivity (cfg.fp_pitch_speed)
 static volatile bool  g_fp_invert     = false;  // cfg.fp_invert_pitch
+static volatile bool  g_fp_hide_model = true;   // cfg.fp_hide_model (live-toggleable)
 static bool           g_fp_pitch_init = false;  // seed g_fp_pitch from vanilla on first engage
 
 static const float kFpPitchMin  = 10.0f;  // flat / looking toward the horizon (look up)
@@ -225,6 +226,7 @@ bool apply_value_tweaks(const Config& cfg) {
         g_fp_active = true;
         g_fp_speed  = fminf(10.0f, fmaxf(0.05f, cfg.fp_pitch_speed));
         g_fp_invert = cfg.fp_invert_pitch;
+        g_fp_hide_model = cfg.fp_hide_model;
         if (!g_fp_pitch_init) {
             g_fp_pitch = fminf(kFpPitchMax, fmaxf(kFpPitchMin, g_orig[0].pitch[0]));
             g_fp_pitch_init = true;
@@ -275,11 +277,20 @@ extern "C" uint8_t* g_cam_gateway = nullptr;
 
 // Second hook: ecl::PlayerManager::SetCameraOnPlayerRenderView(short, ecs::EntityRef const&, ...),
 // which the engine calls whenever the controlled character's camera is (re)bound — i.e. on the
-// initial control and on every party swap. Arg x2 points at an EntityRef {EntityHandle @ +0x0,
-// ecs::EntityWorld* @ +0x8}; we capture the handle so the model-hide always tracks the active char.
+// initial control and on every party swap. We capture x0 (PlayerManager*) and w1 (local user id);
+// GetLocalPlayer(pm, userId) then yields the currently-controlled ecl::Character* each frame
+// (auto-tracking party swaps). (The EntityRef arg is the CAMERA entity, not the character — unused.)
 static const uintptr_t kSetCameraTargetStatic = 0x1030f17f4;
 extern "C" uint8_t* g_pmgr_gateway = nullptr;
-static volatile uint64_t g_controlled_handle = 0;  // entity to hide (set by the bind hook)
+static volatile void*  g_player_manager = nullptr;  // captured by the bind hook
+static volatile int    g_user_id        = 0;        // local user id (short)
+
+// Third hook: ecs::…SystemUpdate<ecl::CameraSystem> — a per-frame client camera update. We run the
+// model-hide from here so the engine calls (GetLocalPlayer/GetVisual) happen ON THE GAME THREAD,
+// in sync with the ECS, rather than racing it from our background pitch loop (which crashed on load).
+static const uintptr_t kCameraUpdateStatic = 0x1010108a0;
+extern "C" uint8_t* g_camupd_gateway = nullptr;
+static intptr_t g_slide = 0;  // cached main-executable slide (set at init)
 
 // Save caller-clobberable regs, call handler, restore, tail-jump to the gateway (original code).
 #define CAM_TRAMPOLINE(handler, gwsym)                    \
@@ -325,11 +336,14 @@ __attribute__((naked)) static void cam_entry() {
     __asm__ volatile(CAM_TRAMPOLINE("_on_camera_input", "_g_cam_gateway"));
 }
 
-// Capture the controlled character's entity handle on every camera (re)bind. x2 = EntityRef*.
+// Capture PlayerManager* (x0) and the local user id (w1) on every camera (re)bind.
 extern "C" void on_set_camera_target(void* self, void* userId, void* entityref) {
-    (void)self; (void)userId;
-    uint64_t handle = 0;
-    if (entityref && safe_read((uintptr_t)entityref, &handle, 8)) g_controlled_handle = handle;
+    (void)entityref;
+    int uid = (int)(short)(intptr_t)userId;
+    if (self != g_player_manager || uid != g_user_id)
+        log_line("BIND: player_manager=%p user_id=%d", self, uid);
+    g_player_manager = self;
+    g_user_id = uid;
 }
 __attribute__((naked)) static void pmgr_entry() {
     __asm__ volatile(CAM_TRAMPOLINE("_on_set_camera_target", "_g_pmgr_gateway"));
@@ -373,47 +387,58 @@ static bool cam_install_detour(uintptr_t static_addr, void (*entry)(), uint8_t**
 }
 
 // --- controlled-character model hide --------------------------------------------------------
-// Resolve the captured entity handle to its ls::Visual* through the client ECS world, then toggle
-// render visibility. Confirmed offsets/ABI against the arm64 build (see tools/re_notes.md):
-//   world  = *(EntityWorld**)( *(HUB**)kHubPtrStatic )            (HUB field +0x0)
-//   vc     = EntityWorld::GetComponent<ls::VisualComponent>(world, handle)   (x0=world, x1=handle)
-//   visual = *(ls::Visual**)vc                                    (VisualComponent field +0x0)
+// Get the currently-controlled ecl::Character* from the PlayerManager, resolve its ls::Visual*,
+// and toggle render visibility. Confirmed offsets/ABI against the arm64 build (see re_notes.md):
+//   character = ecl::PlayerManager::GetLocalPlayer(pm, userId)    (x0=pm, w1=userId) -> ecl::Character*
+//   visual    = ecl::Character::GetVisual(character)              (x0=char) -> ls::Visual* (entity-hop)
 //   ls::Visual::SetVisibleForAllRenderViews(visual, false)        (x0=visual, w1=bool)
-// Visibility is a cull flag other systems recompute, so this must be re-applied every frame.
-static const uintptr_t kHubPtrStatic    = 0x108a24c78;
-static const uintptr_t kGetVisualCompFn = 0x102e29560;
-static const uintptr_t kSetVisibleAllFn = 0x1062606f8;
-typedef void* (*GetVisualComp_fn)(void* world, uint64_t handle);
+// GetLocalPlayer re-resolves every frame (auto-tracks party swaps, no dangling pointer). Visibility
+// is a cull flag other systems recompute, so it must be re-applied every frame.
+static const uintptr_t kGetLocalPlayerFn = 0x1030f371c;
+static const uintptr_t kCharGetVisualFn  = 0x103354d70;
+static const uintptr_t kSetVisibleAllFn  = 0x1062606f8;
+typedef void* (*GetLocalPlayer_fn)(void* pm, short userId);
+typedef void* (*GetVisual_fn)(void* character);
 typedef void  (*SetVisibleAll_fn)(void* visual, bool visible);
-
-static void* resolve_visual(intptr_t slide, uint64_t handle) {
-    if (!handle) return nullptr;
-    uintptr_t hub = 0;
-    if (!safe_read(kHubPtrStatic + (uintptr_t)slide, &hub, 8) || !hub) return nullptr;
-    uintptr_t world = 0;
-    if (!safe_read(hub, &world, 8) || !world) return nullptr;
-    void* vc = ((GetVisualComp_fn)(kGetVisualCompFn + (uintptr_t)slide))((void*)world, handle);
-    if (!vc) return nullptr;
-    uintptr_t vis = 0;
-    if (!safe_read((uintptr_t)vc, &vis, 8) || !vis) return nullptr;
-    return (void*)vis;
-}
 
 static void set_visual_visible(intptr_t slide, void* visual, bool visible) {
     if (!visual) return;
     ((SetVisibleAll_fn)(kSetVisibleAllFn + (uintptr_t)slide))(visual, visible);
 }
 
-// Hide the currently-controlled character each frame; when the player swaps character, re-show the
-// previously hidden one first. Re-applied every frame (the visibility cull flag is recomputed).
+// The controlled character's ls::Visual*, or null if not resolvable yet.
+static void* controlled_visual(intptr_t slide) {
+    void* pm = (void*)g_player_manager;
+    if (!pm) return nullptr;
+    void* ch = ((GetLocalPlayer_fn)(kGetLocalPlayerFn + (uintptr_t)slide))(pm, (short)g_user_id);
+    if (!ch) return nullptr;
+    return ((GetVisual_fn)(kCharGetVisualFn + (uintptr_t)slide))(ch);
+}
+
+// Hide the controlled character each frame; when the player swaps, re-show the previously hidden
+// visual first. Re-applied every frame (the visibility cull flag is recomputed by other systems).
+// Honors g_fp_hide_model live: when it's turned off, the currently-hidden model is restored at once.
 static void model_hide_tick(intptr_t slide) {
-    static uint64_t hidden = 0;
-    uint64_t cur = g_controlled_handle;
-    if (cur != hidden) {
-        if (hidden) set_visual_visible(slide, resolve_visual(slide, hidden), true);
-        hidden = cur;
+    static void* hiddenVisual = nullptr;
+    if (!g_fp_hide_model) {
+        if (hiddenVisual) { set_visual_visible(slide, hiddenVisual, true); hiddenVisual = nullptr; }
+        return;
     }
-    if (cur) set_visual_visible(slide, resolve_visual(slide, cur), false);
+    void* v = controlled_visual(slide);
+    if (v != hiddenVisual) {
+        if (hiddenVisual) set_visual_visible(slide, hiddenVisual, true);  // restore previous
+        hiddenVisual = v;
+    }
+    if (v) set_visual_visible(slide, v, false);
+}
+
+// Per-frame camera-update hook — runs the model-hide on the game thread (in sync with the ECS).
+extern "C" void on_camera_update(void* x0, void* x1, void* x2) {
+    (void)x0; (void)x1; (void)x2;
+    if (g_fp_active) model_hide_tick(g_slide);
+}
+__attribute__((naked)) static void camupd_entry() {
+    __asm__ volatile(CAM_TRAMPOLINE("_on_camera_update", "_g_camupd_gateway"));
 }
 
 // Continuous first-person pitch driver. OnInputEvent only fires on discrete stick events, so it
@@ -424,7 +449,6 @@ static void run_pitch_loop() {
     [NSThread detachNewThreadWithBlock:^{
         const float kDeadzone = 0.15f;   // ignore tiny stick noise
         const float kRate     = 0.9f;    // degrees per unit stick per tick (~54°/s at full)
-        const intptr_t slide  = find_main_executable().slide;
         while (true) {
             if (g_fp_active) {
                 float y = 0.0f;  // strongest right-stick Y across connected controllers
@@ -440,7 +464,6 @@ static void run_pitch_loop() {
                                        g_fp_pitch + dir * y * g_fp_speed * kRate));
                     fp_write_pitch(g_fp_pitch);
                 }
-                model_hide_tick(slide);  // keep the controlled character's model hidden
             }
             [NSThread sleepForTimeInterval:1.0 / 60.0];
         }
@@ -471,24 +494,27 @@ static void bg3zoom_init() {
 
     Config cfg = load_config();
     if (cfg.first_person)
-        log_line("BG3MacZoom 0.4  first_person=on  fp_zoom=%.2f..%.2f pitch_speed=%.1f invert=%s",
+        log_line("BG3MacCameraTweaks 0.5  first_person=on  fp_zoom=%.2f..%.2f pitch_speed=%.1f invert=%s",
                  cfg.fp_min_zoom, cfg.fp_max_zoom, cfg.fp_pitch_speed, cfg.fp_invert_pitch ? "yes" : "no");
     else
-        log_line("BG3MacZoom 0.4  max_zoom=%.1f min_zoom=%s(%.1f) unlock_pitch=%s(%.1f)",
+        log_line("BG3MacCameraTweaks 0.5  max_zoom=%.1f min_zoom=%s(%.1f) unlock_pitch=%s(%.1f)",
                  cfg.max_zoom,
                  cfg.min_zoom_enable ? "on" : "off", cfg.min_zoom,
                  cfg.unlock_pitch ? "on" : "off", cfg.pitch_deg);
 
     ImageInfo bg3 = find_main_executable();
     if (!bg3.valid) { log_line("ERROR: main executable not found."); return; }
+    g_slide = bg3.slide;
     log_line("Host: %s (slide 0x%lx)", bg3.path ? bg3.path : "?", (unsigned long)bg3.slide);
 
     // First-person hooks (installed once at load — toggling first_person needs a game restart):
     //  - input hook suppresses the zoom so the right stick can drive pitch;
-    //  - camera-bind hook captures the controlled character so its model can be hidden.
+    //  - camera-bind hook captures the PlayerManager + user id (who is controlled);
+    //  - per-frame camera-update hook hides the controlled model on the game thread.
     if (cfg.first_person) {
         cam_install_detour(kCameraOnInputStatic, cam_entry, &g_cam_gateway);
         cam_install_detour(kSetCameraTargetStatic, pmgr_entry, &g_pmgr_gateway);
+        cam_install_detour(kCameraUpdateStatic, camupd_entry, &g_camupd_gateway);
     }
 
     run_pitch_loop();

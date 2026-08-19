@@ -1,7 +1,7 @@
 #!/bin/bash
-# BG3MacZoom launcher for macOS (Apple Silicon).
+# BG3MacCameraTweaks launcher for macOS (Apple Silicon).
 #
-# Launches Baldur's Gate 3 with bg3zoom.dylib injected. On first run it downloads the
+# Launches Baldur's Gate 3 with the camera-tweaks dylib injected. On first run it downloads the
 # prebuilt dylib from the GitHub release (no build tools needed); if that fails it builds
 # from source (needs the Xcode Command Line Tools: xcode-select --install).
 #
@@ -15,7 +15,7 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-DYLIB="$SCRIPT_DIR/build/bg3zoom.dylib"
+DYLIB="$SCRIPT_DIR/build/bg3cameratweaks.dylib"
 RELEASE_DYLIB_URL="https://github.com/IndyIndyIndy/BG3MacZoom/releases/latest/download/bg3zoom.dylib"
 
 # Locate the BG3 app bundle: explicit override, common paths, then Steam libraries.
@@ -85,9 +85,9 @@ if [[ "$BG3_APP_RESOLVED" == *"/steamapps/"* ]]; then
     export SteamGameId=1086940
 fi
 
-echo "Launching Baldur's Gate 3 with bg3zoom.dylib"
+echo "Launching Baldur's Gate 3 with bg3cameratweaks.dylib"
 echo "  App: $BG3_APP_RESOLVED"
-echo "  Log: ~/Library/Logs/BG3MacZoom.log"
+echo "  Log: ~/Library/Logs/BG3MacCameraTweaks.log"
 
 cd "$BG3_APP_RESOLVED/Contents/MacOS"
 exec "$BG3_BIN"

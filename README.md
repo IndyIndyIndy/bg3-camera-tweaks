@@ -1,4 +1,4 @@
-# BG3MacZoom - Camera Tweaks for Baldur's Gate 3 (macOS)
+# BG3MacCameraTweaks - Camera Tweaks for Baldur's Gate 3 (macOS)
 
 A tiny, configurable camera mod for Baldur's Gate 3 on **macOS (Apple Silicon)**:
 
@@ -50,11 +50,11 @@ a save and zoom out. You'll be able to pull the camera much further back.
 A config file is created automatically on first launch at:
 
 ```
-~/Library/Application Support/BG3Mods/BG3MacZoom/config.toml
+~/Library/Application Support/BG3Mods/BG3MacCameraTweaks/config.toml
 ```
 
-(Set `$BG3MODS_HOME` to relocate the shared mods folder; a config still at the old
-`~/Library/Application Support/BG3MacZoom/` is migrated here automatically on first run.)
+(Set `$BG3MODS_HOME` to relocate the shared mods folder; a config from the former
+`BG3MacZoom` folder is migrated here automatically on first run.)
 
 Every option is documented inline in the file, including the vanilla values. Summary:
 
@@ -73,7 +73,7 @@ in any editor, change a value, and **save** - the camera follows within ~2 secon
 for finding the zoom distance and pitch angle you like. Turning an option back to `false`
 reverts it live too.
 
-The mod writes a small log to `~/Library/Logs/BG3MacZoom.log`. On success you'll see the
+The mod writes a small log to `~/Library/Logs/BG3MacCameraTweaks.log`. On success you'll see the
 patched values and `Camera tweaks applied.`
 
 ## Tested on
