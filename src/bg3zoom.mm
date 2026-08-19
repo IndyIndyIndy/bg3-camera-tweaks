@@ -1,6 +1,7 @@
 #import "bg3zoom.h"
 #import "config.h"
 #import <Foundation/Foundation.h>
+#import <GameController/GameController.h>
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
@@ -184,7 +185,6 @@ static bool           g_fp_pitch_init = false;  // seed g_fp_pitch from vanilla 
 
 static const float kFpPitchMin  = 10.0f;  // flat / looking toward the horizon (look up)
 static const float kFpPitchMax  = 70.0f;  // steep / top-down (look down)
-static const float kFpPitchStep = 0.6f;   // degrees per unit stick, per input event
 
 // Write a flat (distance-independent) pitch into the exploration camera's pitch curve. Raw,
 // unlogged writes (runs per input event); guarded by a resolved config root.
@@ -439,22 +439,12 @@ extern "C" void on_camera_input(void* self, void* entref, void* evt) {
     if (g_fp_active) {
         uint32_t id = 0;
         if (safe_read((uintptr_t)evt, &id, 4) && (id == 0x68 || id == 0x69)) {
-            float mag = *(float*)((uint8_t*)evt + 0x08);
-            if (!(mag > -4.0f && mag < 4.0f)) mag = 0.0f;
-            float dir = (id == 0x68) ? -1.0f : +1.0f;  // stick up = flatter angle = look up
-            if (g_fp_invert) dir = -dir;
-            g_fp_pitch = fminf(kFpPitchMax, fmaxf(kFpPitchMin,
-                               g_fp_pitch + dir * fabsf(mag) * g_fp_speed * kFpPitchStep));
-            fp_write_pitch(g_fp_pitch);
-            // Suppress the zoom: zero both magnitude pairs in the event before the original runs.
+            // Zoom is repurposed to pitch (driven continuously by run_pitch_loop). Suppress the
+            // zoom action by zeroing both magnitude pairs in the event before the original runs.
             *(float*)((uint8_t*)evt + 0x08) = 0.0f;
             *(float*)((uint8_t*)evt + 0x0c) = 0.0f;
             *(float*)((uint8_t*)evt + 0x14) = 0.0f;
             *(float*)((uint8_t*)evt + 0x18) = 0.0f;
-            static int nlog = 0;
-            if ((nlog++ % 20) == 0)
-                log_line("FP pitch=%.1f (id=0x%02x mag=%.2f)", (double)g_fp_pitch, id, (double)fabsf(mag));
-            return;
         }
         return;  // in first-person, don't spend cycles on observe logging
     }
@@ -507,6 +497,35 @@ static bool cam_install_detour(uintptr_t static_addr, void (*entry)(), uint8_t**
     sys_icache_invalidate(fn, 16);
     log_line("CAMHOOK: installed at %p (slide 0x%lx), gateway %p", fn, (unsigned long)slide, gw);
     return true;
+}
+
+// Continuous first-person pitch driver. OnInputEvent only fires on discrete stick events, so it
+// can't produce smooth motion while the stick is held. This ~60 fps loop reads the live right-stick
+// Y directly from the connected controller (GameController framework) and drives the pitch curve
+// continuously whenever first-person is engaged. The input hook still suppresses the zoom action.
+static void run_pitch_loop() {
+    [NSThread detachNewThreadWithBlock:^{
+        const float kDeadzone = 0.15f;   // ignore tiny stick noise
+        const float kRate     = 0.9f;    // degrees per unit stick per tick (~54°/s at full)
+        while (true) {
+            if (g_fp_active) {
+                float y = 0.0f;  // strongest right-stick Y across connected controllers
+                for (GCController* c in [GCController controllers]) {
+                    GCExtendedGamepad* gp = c.extendedGamepad;
+                    if (!gp) continue;
+                    float v = gp.rightThumbstick.yAxis.value;
+                    if (fabsf(v) > fabsf(y)) y = v;
+                }
+                if (fabsf(y) > kDeadzone) {
+                    float dir = g_fp_invert ? +1.0f : -1.0f;  // stick up (y>0) => look up => flatter
+                    g_fp_pitch = fminf(kFpPitchMax, fmaxf(kFpPitchMin,
+                                       g_fp_pitch + dir * y * g_fp_speed * kRate));
+                    fp_write_pitch(g_fp_pitch);
+                }
+            }
+            [NSThread sleepForTimeInterval:1.0 / 60.0];
+        }
+    }];
 }
 
 void run_patcher() {
@@ -564,5 +583,6 @@ static void bg3zoom_init() {
     if (cfg.first_person || getenv("BG3ZOOM_CAMHOOK"))
         cam_install_detour(kCameraOnInputStatic, cam_entry, &g_cam_gateway);
 
+    run_pitch_loop();
     run_patcher();
 }

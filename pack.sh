@@ -12,7 +12,8 @@ if [ ! -f "$DYLIB" ]; then
     echo "Building bg3zoom.dylib..."
     mkdir -p "$DIR/build"
     xcrun clang++ -arch arm64 -std=c++17 -O2 -Wall -fobjc-arc -dynamiclib \
-        -framework Foundation -o "$DYLIB" "$DIR/src/bg3zoom.mm" "$DIR/src/config.cpp"
+        -framework Foundation -framework GameController \
+        -o "$DYLIB" "$DIR/src/bg3zoom.mm" "$DIR/src/config.cpp"
     codesign -s - -f "$DYLIB"
 fi
 echo "Built: $DYLIB"
