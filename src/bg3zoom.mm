@@ -373,12 +373,14 @@ void run_patcher() {
                 if (root) { dump_camera_config(root); dumped = true; }
             }
             // Camera-value locator: run a scan step whenever `scan` changes to a new command.
-            // Simple stepping: scan = 1 takes the baseline; every higher number (2, 3, 4, ...)
-            // runs a "changed" narrow. So the user just counts up and moves the camera between.
+            // Simple stepping (each new value triggers once): 1 = baseline; a positive number
+            // (2,3,4,...) = "changed" (use after MOVING the camera); a negative number (-2,-3,...)
+            // = "unchanged" (use after HOLDING perfectly still). Pitch survives both.
             if (cfg.scan != lastScan) {
                 lastScan = cfg.scan;
                 if (cfg.scan == 1)      camera_scan(1, cfg.scan_lo, cfg.scan_hi, cfg.scan_delta);
                 else if (cfg.scan >= 2) camera_scan(2, cfg.scan_lo, cfg.scan_hi, cfg.scan_delta);
+                else if (cfg.scan <= -2) camera_scan(3, cfg.scan_lo, cfg.scan_hi, cfg.scan_delta);
             }
             [NSThread sleepForTimeInterval:applied ? 2.0 : 1.0];
         }
