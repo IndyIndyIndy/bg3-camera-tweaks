@@ -271,58 +271,80 @@ static void dump_camera_config(uintptr_t root) {
 }
 
 // --- camera-value locator (diagnostic diff-scanner) -----------------------------------------
-// Finds the live camera value(s) that change when the player moves the camera: baseline
-// snapshot of all in-range floats, then successive "changed"/"unchanged" filters narrow the set.
+// Finds the live camera value(s) the player moves. Crash-proof: never dereferences a stored raw
+// pointer (regions get freed between snapshots). Baseline copies each writable region's bytes;
+// each diff re-reads regions via mach_vm_read_overwrite (returns an error instead of faulting on
+// a freed region) and keeps the offsets that changed/stayed. After the first diff we hold a small
+// candidate list; further diffs re-read only those (still via the safe region-bulk path).
 struct Cand { uintptr_t addr; float val; };
-static std::vector<Cand> g_scan_cands;
+struct Region { uintptr_t start; size_t size; std::vector<uint8_t> snap; };
+static std::vector<Region> g_scan_regions;   // held only between baseline and the first diff
+static std::vector<Cand>   g_scan_cands;
+
+// Bulk-read [start,size) into buf (resized). False if the region is no longer fully readable.
+static bool read_region(uintptr_t start, size_t size, std::vector<uint8_t>& buf) {
+    buf.resize(size);
+    mach_vm_size_t got = 0;
+    kern_return_t kr = mach_vm_read_overwrite(mach_task_self(), start, size,
+                                              (mach_vm_address_t)buf.data(), &got);
+    if (kr != KERN_SUCCESS || got < size) return false;
+    return true;
+}
 
 static void camera_scan(int cmd, float lo, float hi, float delta) {
+    const mach_vm_size_t kMaxRegion = 64ull << 20;      // skip giant asset arenas
+    const size_t kMaxTotal = 1200ull << 20;             // cap baseline snapshot memory (~1.2GB)
+
     if (cmd == 1) {
-        g_scan_cands.clear();
-        const size_t kCap = 20'000'000;      // ~320MB of candidates; transient
-        const mach_vm_size_t kMaxRegion = 64ull << 20;   // skip giant asset arenas
-        mach_port_t task = mach_task_self();
-        mach_vm_address_t addr = 0;
-        std::vector<uint8_t> buf;
-        while (g_scan_cands.size() < kCap) {
+        g_scan_regions.clear(); g_scan_cands.clear();
+        mach_vm_address_t addr = 0; size_t total = 0;
+        while (total < kMaxTotal) {
             mach_vm_size_t size = 0; vm_region_basic_info_data_64_t info;
             mach_msg_type_number_t cnt = VM_REGION_BASIC_INFO_COUNT_64; mach_port_t obj;
-            if (mach_vm_region(task, &addr, &size, VM_REGION_BASIC_INFO_64,
+            if (mach_vm_region(mach_task_self(), &addr, &size, VM_REGION_BASIC_INFO_64,
                                (vm_region_info_t)&info, &cnt, &obj) != KERN_SUCCESS) break;
             uintptr_t start = (uintptr_t)addr; addr += size;
             if (!(info.protection & VM_PROT_WRITE) || !(info.protection & VM_PROT_READ)) continue;
             if (size < 0x1000 || size > kMaxRegion) continue;
-            buf.resize((size_t)size);
-            mach_vm_size_t got = 0;
-            if (mach_vm_read_overwrite(task, start, size, (mach_vm_address_t)buf.data(), &got) != KERN_SUCCESS) continue;
-            size_t n = (size_t)got & ~size_t(3);
+            Region r; r.start = start; r.size = (size_t)size;
+            if (!read_region(start, r.size, r.snap)) continue;
+            total += r.size;
+            g_scan_regions.push_back(std::move(r));
+        }
+        log_line("SCAN baseline: %zu regions, %zu MB%s", g_scan_regions.size(), total >> 20,
+                 total >= kMaxTotal ? " (CAP hit)" : "");
+        return;
+    }
+    if (cmd != 2 && cmd != 3) return;
+
+    std::vector<Cand> keep;
+    std::vector<uint8_t> buf;
+    if (!g_scan_regions.empty()) {
+        // First diff: compare each region snapshot against a fresh bulk read.
+        for (auto& r : g_scan_regions) {
+            if (!read_region(r.start, r.size, buf)) continue;   // region gone — skip, no crash
+            size_t n = r.size & ~size_t(3);
             for (size_t o = 0; o + 4 <= n; o += 4) {
-                float v; memcpy(&v, buf.data() + o, 4);
-                if (!(v >= lo && v <= hi)) continue;      // in range (also rejects NaN)
-                if (v == 0.0f) continue;                  // skip the sea of zeros
-                g_scan_cands.push_back({ start + o, v });
-                if (g_scan_cands.size() >= kCap) break;
+                float cur, old; memcpy(&cur, buf.data() + o, 4); memcpy(&old, r.snap.data() + o, 4);
+                if (!(cur >= lo && cur <= hi) || cur == 0.0f) continue;
+                bool changed = fabsf(cur - old) >= delta;
+                if ((cmd == 2) == changed) keep.push_back({ r.start + o, cur });
             }
         }
-        log_line("SCAN baseline: %zu candidates in [%.2f,%.2f]%s", g_scan_cands.size(), lo, hi,
-                 g_scan_cands.size() >= kCap ? " (CAPPED — narrow scan_lo/hi)" : "");
-        return;
-    }
-    if (cmd == 2 || cmd == 3) {
-        std::vector<Cand> keep;
-        keep.reserve(g_scan_cands.size());
+        g_scan_regions.clear();   // free the big snapshot; from now on we track candidates
+    } else {
+        // Later diffs: re-read a small window around each candidate (safe, per-candidate).
         for (auto& c : g_scan_cands) {
-            float cur = *(const float*)c.addr;   // direct in-process read (fast); camera regions are stable
+            float cur; if (!safe_read(c.addr, &cur, 4)) continue;
             if (!(cur >= lo && cur <= hi)) continue;
             bool changed = fabsf(cur - c.val) >= delta;
-            if ((cmd == 2 && changed) || (cmd == 3 && !changed)) keep.push_back({ c.addr, cur });
+            if ((cmd == 2) == changed) keep.push_back({ c.addr, cur });
         }
-        g_scan_cands.swap(keep);
-        log_line("SCAN %s: %zu candidates remain", cmd == 2 ? "changed" : "unchanged", g_scan_cands.size());
-        if (g_scan_cands.size() <= 64)
-            for (auto& c : g_scan_cands) log_line("   0x%lx = %.4f", (unsigned long)c.addr, (double)c.val);
-        return;
     }
+    g_scan_cands.swap(keep);
+    log_line("SCAN %s: %zu candidates remain", cmd == 2 ? "changed" : "unchanged", g_scan_cands.size());
+    if (g_scan_cands.size() <= 64)
+        for (auto& c : g_scan_cands) log_line("   0x%lx = %.4f", (unsigned long)c.addr, (double)c.val);
 }
 
 void run_patcher() {
