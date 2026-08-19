@@ -13,6 +13,11 @@ struct Config {
     float fp_eye_height;    // eye-height adjustment; default 1.0
     float fp_pitch_speed;   // vertical-look sensitivity (driven-pitch path); default 1.0
     bool  fp_invert_pitch;  // invert vertical look; default false
+
+    // RE poke tool (diagnostic): write poke_value to config_root + poke_offset each tick.
+    // poke_offset < 0 disables. Used to locate the eye-height / collision fields.
+    int   poke_offset;      // default -1 (off); accepts 0x hex
+    float poke_value;       // default 0
 };
 
 Config config_defaults();

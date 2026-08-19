@@ -191,6 +191,17 @@ bool apply_value_tweaks(const Config& cfg) {
         return false;
     }
 
+    // RE poke tool: write one arbitrary config field so we can locate camera fields in game.
+    if (cfg.poke_offset >= 0 && cfg.poke_offset + 4 <= 0x1000) {
+        float* f = (float*)(config_root + (size_t)cfg.poke_offset);
+        static int lastOff = -1; static float lastVal = 0;
+        if (cfg.poke_offset != lastOff || cfg.poke_value != lastVal) {
+            log_line("POKE +0x%03x: %.4f -> %.4f", cfg.poke_offset, (double)*f, (double)cfg.poke_value);
+            lastOff = cfg.poke_offset; lastVal = cfg.poke_value;
+        }
+        *f = cfg.poke_value;
+    }
+
     if (!g_orig_captured) {
         for (size_t i = 0; i < kNumSub; i++) {
             uintptr_t sub = config_root + kSubblocks[i];
@@ -236,14 +247,42 @@ bool apply_value_tweaks(const Config& cfg) {
     return wrote;
 }
 
+// Diagnostic (env BG3ZOOM_DUMP=1): dump the camera config object as offset:value so we can
+// locate the controller-camera fields (target-height, distances) and any collision/culling
+// toggle. Dumps finite floats and 0/1 byte flags across a window; also snapshots the same
+// window so a second run can be diffed (values that change identify live/current fields).
+static void dump_camera_config(uintptr_t root) {
+    const size_t kWindow = 0xE00;  // covers past the special sub-block (0xc80)
+    log_line("=== CAMERA CONFIG DUMP @ 0x%lx (offset: value) ===", root);
+    for (size_t off = 0; off + 4 <= kWindow; off += 4) {
+        float v = 0; if (!safe_read(root + off, &v, 4)) continue;
+        if (v == 0.0f) continue;
+        if (!(v > -1e6f && v < 1e6f)) continue;   // finite, plausible
+        // flag which known sub-block (if any) this offset falls in, for orientation
+        const char* blk = "";
+        if (off >= 0x7c4 && off < 0x958) blk = " [expl]";
+        else if (off >= 0x958 && off < 0xc80) blk = " [combat]";
+        else if (off >= 0xc80) blk = " [special]";
+        log_line("  +0x%03zx = %.4f%s", off, (double)v, blk);
+    }
+    log_line("=== END DUMP ===");
+}
+
 void run_patcher() {
     [NSThread detachNewThreadWithBlock:^{
         bool applied = false;
+        bool dumped = false;
+        const bool dump = getenv("BG3ZOOM_DUMP") != nullptr;
         while (true) {
             // Re-read config.toml every tick so edits apply live, without restarting.
             if (apply_value_tweaks(load_config()) && !applied) {
                 applied = true;
                 log_line("Camera tweaks applied.");
+            }
+            if (dump && applied && !dumped) {
+                ImageInfo bg3 = find_main_executable();
+                uintptr_t root = bg3.valid ? resolve_config_root(bg3.slide) : 0;
+                if (root) { dump_camera_config(root); dumped = true; }
             }
             [NSThread sleepForTimeInterval:applied ? 2.0 : 1.0];
         }
