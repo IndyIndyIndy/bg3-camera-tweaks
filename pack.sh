@@ -1,8 +1,9 @@
 #!/bin/bash
-# Build a self-contained bg3zoom.mod package for the BG3 Mod Loader (bundles the dylib + a
-# package-relative manifest).
-#   ./pack.sh              build ./bg3zoom.mod
-#   ./pack.sh --install    build it and drop it into the loader's enabled/ folder
+# Install BG3 Mac Zoom into the BG3 Mod Loader.
+#   ./pack.sh            build the dylib
+#   ./pack.sh --install  build it and install into ~/Library/Application Support/BG3Mods/BG3MacZoom/
+# The mod's own config.toml (written by the game on first run) lives in that same folder and is
+# left untouched; only the dylib + manifest are (re)written.
 set -euo pipefail
 DIR="$(cd "$(dirname "$0")" && pwd)"
 DYLIB="$DIR/build/bg3zoom.dylib"
@@ -14,21 +15,15 @@ if [ ! -f "$DYLIB" ]; then
         -framework Foundation -o "$DYLIB" "$DIR/src/bg3zoom.mm" "$DIR/src/config.cpp"
     codesign -s - -f "$DYLIB"
 fi
+echo "Built: $DYLIB"
 
-STAGE="$(mktemp -d)"; trap 'rm -rf "$STAGE"' EXIT
-cp "$DYLIB" "$STAGE/bg3zoom.dylib"
-cat > "$STAGE/mod.toml" <<'EOF'
+if [ "${1:-}" = "--install" ]; then
+    MODDIR="${BG3MODS_HOME:-$HOME/Library/Application Support/BG3Mods}/BG3MacZoom"
+    mkdir -p "$MODDIR"
+    cp "$DYLIB" "$MODDIR/bg3zoom.dylib"
+    cat > "$MODDIR/mod.toml" <<'EOF'
 name  = "BG3 Mac Zoom"
 dylib = "bg3zoom.dylib"
 EOF
-
-OUT="$DIR/bg3zoom.mod"; rm -f "$OUT"
-( cd "$STAGE" && zip -jq "$OUT" mod.toml bg3zoom.dylib )
-echo "Packed: $OUT"
-
-if [ "${1:-}" = "--install" ]; then
-    EN="${BG3MODS_HOME:-$HOME/Library/Application Support/BG3Mods}/enabled"
-    mkdir -p "$EN"
-    cp "$OUT" "$EN/"
-    echo "Installed: $EN/$(basename "$OUT")"
+    echo "Installed: $MODDIR"
 fi
