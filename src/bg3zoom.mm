@@ -10,6 +10,10 @@
 #include <mach-o/loader.h>
 #include <mach/mach.h>
 #include <mach/mach_vm.h>
+#include <sys/mman.h>
+#include <libkern/OSCacheControl.h>
+#include <errno.h>
+#include <unistd.h>
 #include <vector>
 #include <cmath>
 
@@ -354,6 +358,81 @@ static void camera_scan(int cmd, float lo, float hi, float delta) {
         for (auto& c : g_scan_cands) log_line("   0x%lx = %.4f", (unsigned long)c.addr, (double)c.val);
 }
 
+// --- minimal arm64 inline hook (ported from the BG3HueSync injector) -------------------------
+// Hook target: ecs::…SystemUpdate<ecl::CameraSystem>(System&, EntityWorld&, GameTime const&),
+// the per-frame camera update. Static (preferred-base) address from the binary's symbol table.
+static const uintptr_t kCameraSystemUpdateStatic = 0x1010108a0;
+extern "C" uint8_t* g_cam_gateway = nullptr;
+
+// Save caller-clobberable regs, call handler, restore, tail-jump to the gateway (original code).
+#define CAM_TRAMPOLINE(handler, gwsym)                    \
+        "sub sp, sp, #0x120\n"                            \
+        "stp x0, x1, [sp, #0x00]\n"  "stp x2, x3, [sp, #0x10]\n"   \
+        "stp x4, x5, [sp, #0x20]\n"  "stp x6, x7, [sp, #0x30]\n"   \
+        "stp x8, x9, [sp, #0x40]\n"  "stp x10, x11, [sp, #0x50]\n" \
+        "stp x12, x13, [sp, #0x60]\n""stp x14, x15, [sp, #0x70]\n" \
+        "stp x16, x17, [sp, #0x80]\n""str x30, [sp, #0x90]\n"      \
+        "stp q0, q1, [sp, #0xA0]\n"  "stp q2, q3, [sp, #0xC0]\n"   \
+        "stp q4, q5, [sp, #0xE0]\n"  "stp q6, q7, [sp, #0x100]\n"  \
+        "bl " handler "\n"                                \
+        "ldp q6, q7, [sp, #0x100]\n" "ldp q4, q5, [sp, #0xE0]\n"   \
+        "ldp q2, q3, [sp, #0xC0]\n"  "ldp q0, q1, [sp, #0xA0]\n"   \
+        "ldr x30, [sp, #0x90]\n"     "ldp x16, x17, [sp, #0x80]\n" \
+        "ldp x14, x15, [sp, #0x70]\n""ldp x12, x13, [sp, #0x60]\n" \
+        "ldp x10, x11, [sp, #0x50]\n""ldp x8, x9, [sp, #0x40]\n"   \
+        "ldp x6, x7, [sp, #0x30]\n"  "ldp x4, x5, [sp, #0x20]\n"   \
+        "ldp x2, x3, [sp, #0x10]\n"  "ldp x0, x1, [sp, #0x00]\n"   \
+        "add sp, sp, #0x120\n"                            \
+        "adrp x16, " gwsym "@PAGE\n"                      \
+        "ldr x16, [x16, " gwsym "@PAGEOFF]\n"             \
+        "br x16\n"
+
+extern "C" void on_camera_update(void* x0, void* x1, void* x2) {
+    static bool once = false;
+    if (!once) { once = true;
+        log_line("CAMHOOK: CameraSystem update fired  system=%p world=%p gametime=%p", x0, x1, x2); }
+}
+__attribute__((naked)) static void cam_entry() {
+    __asm__ volatile(CAM_TRAMPOLINE("_on_camera_update", "_g_cam_gateway"));
+}
+
+static bool cam_is_pcrel(uint32_t w) {
+    if ((w & 0x1F000000u) == 0x10000000u) return true;   // ADR / ADRP
+    if ((w & 0x7C000000u) == 0x14000000u) return true;   // B / BL
+    if ((w & 0xFF000010u) == 0x54000000u) return true;   // B.cond
+    if ((w & 0x7E000000u) == 0x34000000u) return true;   // CBZ / CBNZ
+    if ((w & 0x7E000000u) == 0x36000000u) return true;   // TBZ / TBNZ
+    if ((w & 0x3B000000u) == 0x18000000u) return true;   // literal load
+    return false;
+}
+
+static bool cam_install_detour(uintptr_t static_addr, void (*entry)(), uint8_t** gw_out) {
+    intptr_t slide = find_main_executable().slide;
+    uint8_t* fn = (uint8_t*)(static_addr + (uintptr_t)slide);
+    for (int i = 0; i < 4; i++) {
+        uint32_t w; memcpy(&w, fn + i * 4, 4);
+        if (cam_is_pcrel(w)) { log_line("CAMHOOK: non-relocatable prologue 0x%08x at +%d — aborting", w, i*4); return false; }
+    }
+    uint32_t ldr = 0x58000050, br = 0xD61F0200;
+    uint8_t* gw = (uint8_t*)mmap(nullptr, 64, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0);
+    if (gw == MAP_FAILED) { log_line("CAMHOOK: mmap failed (errno %d)", errno); return false; }
+    memcpy(gw, fn, 16); memcpy(gw + 16, &ldr, 4); memcpy(gw + 20, &br, 4);
+    uint64_t back = (uint64_t)(fn + 16); memcpy(gw + 24, &back, 8);
+    if (mprotect(gw, 64, PROT_READ | PROT_EXEC) != 0) { log_line("CAMHOOK: gw mprotect failed (errno %d)", errno); return false; }
+    sys_icache_invalidate(gw, 64);
+    *gw_out = gw;
+    long ps = sysconf(_SC_PAGESIZE);
+    vm_address_t page = (vm_address_t)fn & ~(vm_address_t)(ps - 1);
+    kern_return_t kr = vm_protect(mach_task_self(), page, ps * 2, false, VM_PROT_READ | VM_PROT_WRITE | VM_PROT_COPY);
+    if (kr != KERN_SUCCESS) { log_line("CAMHOOK: vm_protect(rw) failed (kr %d)", kr); return false; }
+    uint64_t dest = (uint64_t)entry;
+    memcpy(fn + 0, &ldr, 4); memcpy(fn + 4, &br, 4); memcpy(fn + 8, &dest, 8);
+    vm_protect(mach_task_self(), page, ps * 2, false, VM_PROT_READ | VM_PROT_EXECUTE);
+    sys_icache_invalidate(fn, 16);
+    log_line("CAMHOOK: installed at %p (slide 0x%lx), gateway %p", fn, (unsigned long)slide, gw);
+    return true;
+}
+
 void run_patcher() {
     [NSThread detachNewThreadWithBlock:^{
         bool applied = false;
@@ -403,6 +482,10 @@ static void bg3zoom_init() {
     ImageInfo bg3 = find_main_executable();
     if (!bg3.valid) { log_line("ERROR: main executable not found."); return; }
     log_line("Host: %s (slide 0x%lx)", bg3.path ? bg3.path : "?", (unsigned long)bg3.slide);
+
+    // Observe-only camera hook (env-gated, first-person RE). Confirms we can hook the camera
+    // update in-process before we drive it.
+    if (getenv("BG3ZOOM_CAMHOOK")) cam_install_detour(kCameraSystemUpdateStatic, cam_entry, &g_cam_gateway);
 
     run_patcher();
 }
