@@ -2,6 +2,8 @@
 #import "config.h"
 #import <Foundation/Foundation.h>
 #import <GameController/GameController.h>
+#import <AppKit/AppKit.h>
+#import <CoreGraphics/CoreGraphics.h>
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
@@ -204,6 +206,13 @@ static volatile bool  g_fp_invert     = false;  // cfg.fp_invert_pitch
 static volatile bool  g_fp_hide_model = true;   // cfg.fp_hide_model (live-toggleable)
 static volatile bool  g_fp_seed       = false;  // seed g_fp_pitch from the live angle on next drive
 
+// Mouse/keyboard first-person (captured FPS look). Deltas are accumulated by an NSEvent monitor on
+// the main thread and consumed each frame; when engaged we hide+decouple the cursor.
+static volatile double g_mouse_dx = 0.0, g_mouse_dy = 0.0;  // accumulated mouse deltas since last consume
+static volatile bool   g_mouse_capture_want = false;         // NSEvent monitor accumulates only when true
+static const float kMouseYawScale   = 0.15f;  // degrees per mouse pixel (× fp_yaw_speed)
+static const float kMousePitchScale = 0.15f;  // degrees per mouse pixel (× fp_pitch_speed)
+
 static const uintptr_t kControllerActiveGlobal = 0x108b25d70;  // byte: nonzero = controller is active input
 static const float kFpPitchMin  = -60.0f;  // look up, well above the horizon (negative = upward)
 static const float kFpPitchMax  = 75.0f;   // steep / top-down (look down)
@@ -326,6 +335,13 @@ static const uintptr_t kCameraUpdateStatic = 0x1010108a0;
 extern "C" uint8_t* g_camupd_gateway = nullptr;
 static intptr_t g_slide = 0;  // cached main-executable slide (set at init)
 
+// Fourth hook: gui::ViewModelProvider::SetIsGameMenuOpen(this, short playerId, bool isOpen) — fires
+// exactly when the in-game (ESC/pause) menu opens or closes. We capture the bool so first-person can
+// release the cursor and disengage while a menu is up (the camera-mode gates don't cover UI overlays).
+static const uintptr_t kSetGameMenuOpenStatic = 0x102a0fe4c;
+extern "C" uint8_t* g_menuhook_gateway = nullptr;
+static volatile bool g_menu_open = false;
+
 // Save caller-clobberable regs, call handler, restore, tail-jump to the gateway (original code).
 #define CAM_TRAMPOLINE(handler, gwsym)                    \
         "sub sp, sp, #0x120\n"                            \
@@ -432,6 +448,15 @@ __attribute__((naked)) static void pmgr_entry() {
     __asm__ volatile(CAM_TRAMPOLINE("_on_set_camera_target", "_g_pmgr_gateway"));
 }
 
+// Capture the in-game (ESC/pause) menu open state. x0=this, w1=playerId, w2=isOpen.
+extern "C" void on_set_game_menu_open(void* self, void* playerId, void* isOpen) {
+    (void)self; (void)playerId;
+    g_menu_open = ((intptr_t)isOpen & 1) != 0;
+}
+__attribute__((naked)) static void menuhook_entry() {
+    __asm__ volatile(CAM_TRAMPOLINE("_on_set_game_menu_open", "_g_menuhook_gateway"));
+}
+
 static bool cam_is_pcrel(uint32_t w) {
     if ((w & 0x1F000000u) == 0x10000000u) return true;   // ADR / ADRP
     if ((w & 0x7C000000u) == 0x14000000u) return true;   // B / BL
@@ -535,6 +560,68 @@ static bool fp_free_roam(void* gcb) {
     return (mode & 1) == 0 && special == 0;
 }
 
+// Mouse/keyboard captured FPS look: consume the accumulated mouse deltas and drive both yaw
+// (gcb+0xac) and pitch (gcb+0x164) via SetRotation. Instant, no smoothing.
+static void drive_mouselook(void* gcb, intptr_t slide) {
+    double dx = g_mouse_dx, dy = g_mouse_dy;
+    g_mouse_dx = 0.0; g_mouse_dy = 0.0;
+    float yaw = 0;
+    if (!safe_read((uintptr_t)gcb + kGcbHorizOff, &yaw, 4)) return;
+    if (g_fp_seed) {
+        float vert = 0;
+        if (safe_read((uintptr_t)gcb + kGcbVertOff, &vert, 4))
+            g_fp_pitch = fminf(kFpPitchMax, fmaxf(kFpPitchMin, vert));
+        g_fp_seed = false;
+    }
+    yaw += (float)dx * g_fp_yaw_speed * kMouseYawScale;                 // mouse right → turn right
+    float pdir = g_fp_invert ? -1.0f : 1.0f;                           // mouse up → look up
+    g_fp_pitch = fminf(kFpPitchMax, fmaxf(kFpPitchMin,
+                       g_fp_pitch + (float)dy * pdir * g_fp_speed * kMousePitchScale));
+    *(float*)((uintptr_t)gcb + kGcbVertOff) = g_fp_pitch;
+    ((SetRotation_fn)(kSetRotationFn + (uintptr_t)slide))(gcb, yaw, false, false);
+}
+
+// Hide + decouple the hardware cursor (FPS capture), or restore it. Safe to call from any thread.
+static void set_mouse_capture(bool on) {
+    static bool cur = false;
+    if (on == cur) return;
+    cur = on;
+    if (on) { CGAssociateMouseAndMouseCursorPosition(false); CGDisplayHideCursor(kCGDirectMainDisplay); }
+    else    { CGAssociateMouseAndMouseCursorPosition(true);  CGDisplayShowCursor(kCGDirectMainDisplay); }
+}
+
+// Fully release first-person input state (used at the load/settle gates so the cursor never stays
+// captured while we're holding off).
+static void fp_release() {
+    g_fp_look = false;
+    g_mouse_capture_want = false;
+    set_mouse_capture(false);
+}
+
+// Install (once) an NSEvent monitor on the main thread: accumulate mouse deltas while captured, and
+// toggle mouse/keyboard first-person on the configured key (default backslash), like R3 for the pad.
+static void mouse_input_setup_once() {
+    static bool done = false;
+    if (done) return; done = true;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        NSEventMask mask = NSEventMaskMouseMoved | NSEventMaskLeftMouseDragged |
+                           NSEventMaskRightMouseDragged | NSEventMaskOtherMouseDragged | NSEventMaskKeyDown;
+        [NSEvent addLocalMonitorForEventsMatchingMask:mask handler:^NSEvent*(NSEvent* e) {
+            if (e.type == NSEventTypeKeyDown) {
+                if (!e.isARepeat && e.keyCode == 50) {  // physical key: backtick (US) / '<' (German ISO)
+                    bool now = !g_fp_want_kbm;
+                    if (now) g_fp_seed = true;
+                    g_fp_want_kbm = now;
+                    log_line("toggle key: first_person_kbm -> %s", now ? "on" : "off");
+                }
+            } else if (g_mouse_capture_want) {
+                g_mouse_dx += e.deltaX; g_mouse_dy += e.deltaY;
+            }
+            return e;  // pass the event through to the game
+        }];
+    });
+}
+
 // The controlled character's ls::Visual*, or null if not resolvable yet. Defends against a freed
 // or mid-rebuild PlayerManager during save loads (where the engine calls would fault): the player
 // map (count @ PM+0x134, array @ PM+0x138) and the character's world ref (@ Char+0x30) are all
@@ -585,18 +672,30 @@ extern "C" void on_camera_update(void* x0, void* x1, void* x2) {
     // "World ready" gate: only call engine functions once the camera-config object resolves cleanly
     // (a cheap, fault-free proxy for "we're in a stable, loaded world"). This holds off during the
     // long load/teardown windows where the ECS is half-built and the calls would crash.
-    if (!g_config_root || !config_root_live(g_config_root)) return;
-    if (g_bind_settle > 0) { g_fp_look = false; g_bind_settle--; return; }
+    if (!g_config_root || !config_root_live(g_config_root)) { fp_release(); return; }
+    if (g_bind_settle > 0) { g_bind_settle--; fp_release(); return; }
     void* gcb = resolve_gcb(g_slide);
     bool controllerMode = controller_active(g_slide);
     bool want = controllerMode ? g_fp_want_controller : g_fp_want_kbm;
     // Engage first-person (config-side: fixed zoom + hidden model) only when the active device wants
-    // it AND the camera is in normal free-roam; combat/dialog keep BG3's vanilla cameras. Stick-look
-    // (driving pitch) additionally requires controller mode — KBM look is a later phase.
-    bool engaged = want && gcb && fp_free_roam(gcb);
-    bool look    = engaged && controllerMode;
-    g_fp_look = look;                                       // gates the input hook (zoom/yaw)
-    if (look) drive_pitch_tick(gcb, g_slide);
+    // it AND the camera is in normal free-roam; combat/dialog keep BG3's vanilla cameras. Look adds
+    // controller stick-look OR mouse/keyboard captured FPS look depending on the active device.
+    bool engaged  = want && gcb && !g_menu_open && fp_free_roam(gcb);  // menu open → vanilla
+    bool look     = engaged && controllerMode;   // controller stick-look
+    bool kbmLook  = engaged && !controllerMode;  // mouse/keyboard captured FPS look
+    g_fp_look = look;                            // gates the controller input hook (zoom/yaw)
+
+    // Cursor capture follows the mouse-look state (set_mouse_capture is idempotent).
+    g_mouse_capture_want = kbmLook;
+    set_mouse_capture(kbmLook);
+    // Seed the pitch from the live angle on the rising edge of either look, so the view doesn't jump.
+    static bool anyLookPrev = false;
+    bool anyLook = look || kbmLook;
+    if (anyLook && !anyLookPrev) g_fp_seed = true;
+    anyLookPrev = anyLook;
+
+    if (look)         drive_pitch_tick(gcb, g_slide);
+    else if (kbmLook) drive_mouselook(gcb, g_slide);
     model_hide_tick(engaged && g_fp_hide_model, g_slide);   // restores the model when not engaged
 }
 __attribute__((naked)) static void camupd_entry() {
@@ -694,7 +793,9 @@ static void bg3zoom_init() {
     cam_install_detour(kCameraOnInputStatic, cam_entry, &g_cam_gateway);
     cam_install_detour(kSetCameraTargetStatic, pmgr_entry, &g_pmgr_gateway);
     cam_install_detour(kCameraUpdateStatic, camupd_entry, &g_camupd_gateway);
+    cam_install_detour(kSetGameMenuOpenStatic, menuhook_entry, &g_menuhook_gateway);
 
+    mouse_input_setup_once();   // NSEvent monitor for mouse-look deltas + the KBM toggle key
     run_pitch_loop();
     run_patcher();
 }

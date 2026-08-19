@@ -12,7 +12,7 @@ DYLIB="$DIR/build/bg3cameratweaks.dylib"
 echo "Building bg3cameratweaks.dylib..."
 mkdir -p "$DIR/build"
 xcrun clang++ -arch arm64 -std=c++17 -O2 -Wall -fobjc-arc -dynamiclib \
-    -framework Foundation -framework GameController \
+    -framework Foundation -framework GameController -framework AppKit -framework CoreGraphics \
     -o "$DYLIB" "$DIR/src/bg3zoom.mm" "$DIR/src/config.cpp"
 codesign -s - -f "$DYLIB"
 echo "Built: $DYLIB"

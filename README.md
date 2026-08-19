@@ -103,12 +103,21 @@ the launcher passes). With `first_person_controller = true` (or after a **double
   re-engages first-person automatically.
 - **Double-tap R3** (right-stick click) any time to drop back to full vanilla control and back.
 
-**Mouse/keyboard** — with `first_person_kbm = true`, the close first-person framing (fixed `fp_*`
-distance + hidden model) engages in mouse/keyboard mode too. Free mouse-look for KBM is a later phase;
-for now the camera is still steered the vanilla way in that mode.
+**Mouse/keyboard** — with `first_person_kbm = true` (or after pressing the toggle key in game), you get
+captured **FPS mouse-look**: the cursor is hidden and the mouse looks around (left/right turns,
+up/down pitch), your model is hidden, and the camera sits at the fixed `fp_*` distance. Sensitivity
+uses `fp_pitch_speed` / `fp_yaw_speed`; `fp_invert_pitch` flips vertical.
+
+- **Toggle key:** the physical key at **keyCode 50** — backtick `` ` `` on a US layout, the `<` key
+  (bottom-left, next to Z/Y) on a German ISO layout — turns mouse/keyboard first-person on/off, the
+  keyboard counterpart of the controller's R3 double-tap.
+- Opening the **ESC/pause menu** (or any modal UI), and combat/dialog, automatically release the
+  cursor and fall back to the vanilla camera; returning to free-roam re-engages.
+- Note: WASD still pans the vanilla camera (BG3 has no native character strafing) — moving is
+  click-to-move for now. Character movement from WASD is a possible later phase.
 
 The `fp_*` tuning values are live-tweakable. The two `first_person_*` flags set the startup state per
-device; the controller one can also be toggled live with R3.
+device; the controller one toggles live with R3, the mouse/keyboard one with the toggle key.
 
 ### Tweak it live
 
@@ -157,23 +166,29 @@ The min-zoom and pitch fields were found the same way (lldb watchpoints and live
 pokes into the same config object). All three tweaks are just values in that one struct, so
 the mod is a small, self-validating set of guarded writes.
 
-**First-person** goes beyond config writes — it installs three small inline function hooks (an
+**First-person** goes beyond config writes — it installs four small inline function hooks (an
 arm64 detour ported from the BG3HueSync injector):
 
 - `ecl::CameraSystem::OnInputEvent` — suppresses the right stick's zoom action (so the vertical axis
   is free for pitch) and scales the turn (yaw) input by `fp_yaw_speed`.
 - `ecl::PlayerManager::SetCameraOnPlayerRenderView` — fires on every camera (re)bind; captures the
   PlayerManager, local user id and camera entity so the mod always knows who is controlled.
-- `SystemUpdate<ecl::CameraSystem>` (per frame, post-update) — drives the pitch by calling the
-  engine's own `ecl::CameraSystem::SetRotation` (which hard-sets the camera's vertical angle and
-  rebuilds the view direction, bypassing the smoothing that made earlier attempts lag), and hides the
-  controlled character's model via `PlayerManager::GetLocalPlayer` → `Character::GetVisual` →
-  `Visual::SetVisibleForAllRenderViews`. It only engages in free-roam (it reads the camera mode, so
-  combat/dialog stay vanilla) and holds off during loads until the config object validates.
+- `SystemUpdate<ecl::CameraSystem>` (per frame, post-update) — drives the pitch (and, for mouse-look,
+  the yaw) by calling the engine's own `ecl::CameraSystem::SetRotation` (which hard-sets the camera's
+  angles and rebuilds the view direction, bypassing the smoothing that made earlier attempts lag),
+  and hides the controlled character's model via `PlayerManager::GetLocalPlayer` →
+  `Character::GetVisual` → `Visual::SetVisibleForAllRenderViews`. It only engages in free-roam (reads
+  the camera mode + the menu flag, so combat/dialog/menus stay vanilla) and holds off during loads
+  until the config object validates.
+- `gui::ViewModelProvider::SetIsGameMenuOpen` — captures the ESC/pause-menu open flag so mouse-look
+  releases the cursor while a menu is up.
 
-The right stick's vertical position is read live from the connected controller via Apple's
-GameController framework; a double-tap of R3 toggles first-person at runtime. Every read/write is
-guarded (`safe_read` + plausibility) so a wrong offset degrades to a no-op rather than a crash. All
-reverse-engineered offsets and functions are recorded in `tools/re_notes.md`.
+The active input device is read from an engine global that flips live between controller and
+mouse/keyboard, so first-person engages per device (`first_person_controller` / `first_person_kbm`).
+Controller look reads the right stick via Apple's GameController framework (R3 double-tap toggles it);
+mouse/keyboard look uses an `NSEvent` monitor for mouse deltas with the cursor captured/hidden via
+CoreGraphics (a toggle key flips it). Every read/write is guarded (`safe_read` + plausibility) so a
+wrong offset degrades to a no-op rather than a crash. All reverse-engineered offsets and functions
+are recorded in `tools/re_notes.md`.
 
 Everything happens in memory in the running process. **No game files are modified.**

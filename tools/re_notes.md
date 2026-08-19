@@ -34,6 +34,13 @@ mouse/keyboard. BG3 flips it live when you switch devices; used to enable first-
 (`first_person_controller` vs `first_person_kbm`). Found in `CalcCamTargetDest` (picks the
 controller vs default camera-height field).
 
+### Mouse/keyboard captured look (no new offsets — macOS APIs)
+Not memory-based: an `NSEvent` local monitor (added on the main thread) accumulates `deltaX/deltaY`
+while captured; `CGAssociateMouseAndMouseCursorPosition(false)` + `CGDisplayHideCursor` capture/hide
+the cursor. Each frame the deltas drive yaw (`GameCameraBehavior+0xac`) and pitch (`+0x164`) via
+`SetRotation`. Toggle key = physical keyCode 50 (backtick US / `<` German ISO). Frameworks: AppKit,
+CoreGraphics.
+
 ## First-person (function hooks + engine calls)
 
 Inline arm64 detour (LDR x16,#8 / BR x16 / .quad), pre- or post-update trampolines. Hooked:
@@ -42,7 +49,8 @@ Inline arm64 detour (LDR x16,#8 / BR x16 / .quad), pre- or post-update trampolin
 |------------------------------------------------------------|----------------|------|
 | `ecl::CameraSystem::OnInputEvent(EntityRef&, InputEvent&)` | `0x10332b12c`  | suppress zoom, scale yaw |
 | `ecl::PlayerManager::SetCameraOnPlayerRenderView(short, EntityRef const&, ...)` | `0x1030f17f4` | capture controlled player + camera entity on (re)bind |
-| `ecs::…SystemUpdate<ecl::CameraSystem>(System&, EntityWorld&, GameTime const&)` | `0x1010108a0` | per-frame: drive pitch (post-update) + hide model |
+| `ecs::…SystemUpdate<ecl::CameraSystem>(System&, EntityWorld&, GameTime const&)` | `0x1010108a0` | per-frame: drive pitch/yaw (post-update) + hide model |
+| `gui::ViewModelProvider::SetIsGameMenuOpen(this, short playerId, bool isOpen)` | `0x102a0fe4c` | capture ESC/pause-menu open flag (w2); release cursor / disengage while open |
 
 ### Input event layout (`ls::InputEvent`, from OnInputEvent x2)
 `+0x00` event id; `+0x08`/`+0x0c` and `+0x14`/`+0x18` = stick magnitude (each duplicated).
