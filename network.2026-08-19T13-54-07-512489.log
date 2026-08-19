@@ -157,3 +157,7 @@
 
 [19-08-2026 11:54:36:000][/Users/jenkins/Jenkins/workspace/Repo/FW4/Release/Stable/LSProjects/Apps/Gustav/Code/EoCClient/Client/GameStateMachine.cpp 113 SetTargetStateAfterFade]: ecl::GameStateQueued: Running after fade: FadeInFadeOut
 [19-08-2026 11:54:36:000][/Users/jenkins/Jenkins/workspace/Repo/FW4/Release/Stable/LSProjects/Apps/Gustav/Code/EoCClient/Client/GameStateMachine.cpp 248 Update]: CLIENT STATE SWAP - from: PrepareRunning, to: Running
+[19-08-2026 11:59:20:000][/Users/jenkins/Jenkins/workspace/Repo/FW4/Release/Stable/LSProjects/Framework/Code/GameNet/AbstractPeer.cpp 894 Disconnect]: [NET] <ip_private_data> <5260559017338984892> Disconnecting from local client ..
+[19-08-2026 11:59:20:000][/Users/jenkins/Jenkins/workspace/Repo/FW4/Release/Stable/LSProjects/Framework/Code/GameNet/AbstractPeer.cpp 1120 HandleConnectionLost]: [NET] <ip_private_data> <5260559017338984892> Connection to local client closed
+[19-08-2026 11:59:20:000][/Users/jenkins/Jenkins/workspace/Repo/FW4/Release/Stable/LSProjects/Framework/Code/GameNet/AbstractPeer.cpp 894 Disconnect]: [NET] <ip_private_data> <3396412105645152498> Disconnecting from local server ..
+[19-08-2026 11:59:20:000][/Users/jenkins/Jenkins/workspace/Repo/FW4/Release/Stable/LSProjects/Framework/Code/GameNet/AbstractPeer.cpp 1120 HandleConnectionLost]: [NET] <ip_private_data> <3396412105645152498> Connection to local server closed

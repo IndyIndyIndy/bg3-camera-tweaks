@@ -8,14 +8,12 @@ set -euo pipefail
 DIR="$(cd "$(dirname "$0")" && pwd)"
 DYLIB="$DIR/build/bg3zoom.dylib"
 
-if [ ! -f "$DYLIB" ]; then
-    echo "Building bg3zoom.dylib..."
-    mkdir -p "$DIR/build"
-    xcrun clang++ -arch arm64 -std=c++17 -O2 -Wall -fobjc-arc -dynamiclib \
-        -framework Foundation -framework GameController \
-        -o "$DYLIB" "$DIR/src/bg3zoom.mm" "$DIR/src/config.cpp"
-    codesign -s - -f "$DYLIB"
-fi
+echo "Building bg3zoom.dylib..."
+mkdir -p "$DIR/build"
+xcrun clang++ -arch arm64 -std=c++17 -O2 -Wall -fobjc-arc -dynamiclib \
+    -framework Foundation -framework GameController \
+    -o "$DYLIB" "$DIR/src/bg3zoom.mm" "$DIR/src/config.cpp"
+codesign -s - -f "$DYLIB"
 echo "Built: $DYLIB"
 
 if [ "${1:-}" = "--install" ]; then

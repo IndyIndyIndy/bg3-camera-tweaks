@@ -510,12 +510,17 @@ static void run_pitch_loop() {
         while (true) {
             if (g_fp_active) {
                 float y = 0.0f;  // strongest right-stick Y across connected controllers
+                int nctl = 0;
                 for (GCController* c in [GCController controllers]) {
+                    nctl++;
                     GCExtendedGamepad* gp = c.extendedGamepad;
                     if (!gp) continue;
                     float v = gp.rightThumbstick.yAxis.value;
                     if (fabsf(v) > fabsf(y)) y = v;
                 }
+                static int diag = 0;
+                if ((diag++ % 60) == 0)
+                    log_line("PITCHLOOP: controllers=%d rightStickY=%.3f pitch=%.1f", nctl, (double)y, (double)g_fp_pitch);
                 if (fabsf(y) > kDeadzone) {
                     float dir = g_fp_invert ? +1.0f : -1.0f;  // stick up (y>0) => look up => flatter
                     g_fp_pitch = fminf(kFpPitchMax, fmaxf(kFpPitchMin,
