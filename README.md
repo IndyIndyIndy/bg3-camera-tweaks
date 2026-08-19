@@ -50,8 +50,11 @@ a save and zoom out. You'll be able to pull the camera much further back.
 A config file is created automatically on first launch at:
 
 ```
-~/Library/Application Support/BG3MacZoom/config.toml
+~/Library/Application Support/BG3Mods/BG3MacZoom/config.toml
 ```
+
+(Set `$BG3MODS_HOME` to relocate the shared mods folder; a config still at the old
+`~/Library/Application Support/BG3MacZoom/` is migrated here automatically on first run.)
 
 Every option is documented inline in the file, including the vanilla values. Summary:
 

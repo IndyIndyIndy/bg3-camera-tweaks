@@ -72,10 +72,24 @@ Config load_config() {
     const char* home = getenv("HOME");
     if (!home) { config_apply_env(cfg); return cfg; }
 
-    char dir[1024], file[1200];
-    snprintf(dir, sizeof(dir), "%s/Library/Application Support/BG3MacZoom", home);
+    // Centralized under the shared mods home ($BG3MODS_HOME, default the BG3Mods folder in
+    // Application Support) so every mod's config lives in one place — via the loader or standalone.
+    const char* mods_home = getenv("BG3MODS_HOME");
+    char base[1024], dir[1152], file[1280];
+    if (mods_home && *mods_home) snprintf(base, sizeof(base), "%s", mods_home);
+    else snprintf(base, sizeof(base), "%s/Library/Application Support/BG3Mods", home);
+    ensure_dir(base);
+    snprintf(dir, sizeof(dir), "%s/BG3MacZoom", base);
     ensure_dir(dir);
     snprintf(file, sizeof(file), "%s/config.toml", dir);
+
+    // One-time migration from the pre-centralization location.
+    char oldfile[1200];
+    snprintf(oldfile, sizeof(oldfile), "%s/Library/Application Support/BG3MacZoom/config.toml", home);
+    struct stat st;
+    if (strcmp(oldfile, file) != 0 && stat(file, &st) != 0 && stat(oldfile, &st) == 0) {
+        rename(oldfile, file);
+    }
 
     FILE* f = fopen(file, "r");
     if (!f) {
