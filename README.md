@@ -111,6 +111,7 @@ your mode.
 | `*_click_move`        | `false`    | `false`    | Keep BG3's click-to-move; `false` disables it (you move with WASD). |
 | `*_pitch_min`         | `-60`      | `-60`      | Look-up limit in degrees (more negative = further up).              |
 | `*_pitch_max`         | `75`       | `75`       | Look-down limit in degrees (larger = further down).                 |
+| `*_fov`               | `0`        | `0`        | Field of view in degrees (`0` = BG3 default ≈ 55; higher = wider).  |
 
 ### Third-person / first-person controls
 

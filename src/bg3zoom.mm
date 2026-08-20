@@ -85,6 +85,10 @@ static const size_t    kHeightDefOff        = 0x68;   // default camera target v
 static const size_t    kHeightCtrlOff       = 0x74;   // controller camera target vertical offset
 static const size_t    kLatDefOff           = 0x64;   // default camera target lateral offset (over-the-shoulder)
 static const size_t    kLatCtrlOff          = 0x70;   // controller camera target lateral offset
+// FOV lives in the config sub-block as a zoom-interpolated pair per device: +0x84/+0x88 (mouse/kbd)
+// and +0x8c/+0x90 (controller). Setting all four to the same value forces a constant FOV that the
+// engine applies natively (consistent frustum — unlike writing the CameraComponent field directly).
+static const size_t    kFovOff[4] = {0x84, 0x88, 0x8c, 0x90};
 
 // Read from our own process without faulting on an invalid address.
 static bool safe_read(uintptr_t addr, void* out, size_t n) {
@@ -180,7 +184,7 @@ static uintptr_t resolve_config_root(intptr_t slide) {
 // Vanilla values captured once, before we write anything, so disabling a feature at
 // runtime restores the original instead of leaving our last value behind.
 static constexpr size_t kNumSub = sizeof(kSubblocks) / sizeof(kSubblocks[0]);
-static struct { float maxz, minz, pitch[4], plimit[2], hdef, hctrl, latdef, latctrl; } g_orig[kNumSub];
+static struct { float maxz, minz, pitch[4], plimit[2], hdef, hctrl, latdef, latctrl, fov[4]; } g_orig[kNumSub];
 static bool g_orig_captured = false;
 
 // Writes value if the current field is a plausible config float and actually differs;
@@ -394,6 +398,7 @@ bool apply_value_tweaks(const Config& cfg) {
             g_orig[i].hctrl = *(float*)(sub + kHeightCtrlOff);
             g_orig[i].latdef  = *(float*)(sub + kLatDefOff);
             g_orig[i].latctrl = *(float*)(sub + kLatCtrlOff);
+            for (size_t j = 0; j < 4; j++) g_orig[i].fov[j] = *(float*)(sub + kFovOff[j]);
         }
         g_orig_captured = true;
     }
@@ -470,11 +475,11 @@ bool apply_value_tweaks(const Config& cfg) {
     for (size_t i = 0; i < kNumSub; i++) {
         uintptr_t sub = config_root + kSubblocks[i];
         bool exploration = (i == 0);
-        float mx = g_orig[i].maxz, mn = g_orig[i].minz, raise = 0.0f, side = 0.0f;
+        float mx = g_orig[i].maxz, mn = g_orig[i].minz, raise = 0.0f, side = 0.0f, fovT = 0.0f;
         bool flatten = false;
 
-        if (exploration && mode == CAM_FIRST_PERSON) { mx = fpMax; mn = fpMin; raise = fminf(3.0f, fmaxf(-1.0f, cfg.fp_eye_height)); }
-        else if (exploration && mode == CAM_THIRD_PERSON) { mx = tpMax; mn = tpMin; raise = fminf(3.0f, fmaxf(-1.0f, cfg.tp_eye_height)); side = fminf(4.0f, fmaxf(-4.0f, cfg.tp_side_offset)); }
+        if (exploration && mode == CAM_FIRST_PERSON) { mx = fpMax; mn = fpMin; raise = fminf(3.0f, fmaxf(-1.0f, cfg.fp_eye_height)); if (cfg.fp_fov > 0.0f) fovT = fminf(120.0f, fmaxf(20.0f, cfg.fp_fov)); }
+        else if (exploration && mode == CAM_THIRD_PERSON) { mx = tpMax; mn = tpMin; raise = fminf(3.0f, fmaxf(-1.0f, cfg.tp_eye_height)); side = fminf(4.0f, fmaxf(-4.0f, cfg.tp_side_offset)); if (cfg.tp_fov > 0.0f) fovT = fminf(120.0f, fmaxf(20.0f, cfg.tp_fov)); }
         else if (mode == CAM_NORMAL) {
             if (nrmMax > 0.0f) mx = nrmMax;
             if (nrmMin > 0.0f) mn = nrmMin;
@@ -496,6 +501,8 @@ bool apply_value_tweaks(const Config& cfg) {
             wrote |= set_field(sub + kHeightCtrlOff, g_orig[i].hctrl + raise, "eye height ctrl", kSubblocks[i]);
             wrote |= set_field(sub + kLatDefOff,  g_orig[i].latdef  + side, "side offset", kSubblocks[i]);
             wrote |= set_field(sub + kLatCtrlOff, g_orig[i].latctrl + side, "side offset ctrl", kSubblocks[i]);
+            for (size_t j = 0; j < 4; j++)
+                wrote |= set_field(sub + kFovOff[j], fovT > 0.0f ? fovT : g_orig[i].fov[j], "fov", kSubblocks[i]);
         }
     }
     return wrote;
@@ -869,6 +876,7 @@ static void* resolve_gcb(intptr_t slide) {
     if (!safe_read((uintptr_t)world, &probe, 8)) return nullptr;
     return ((GetComponent_fn)(kGetGameCamBehFn + (uintptr_t)slide))(world, handle);
 }
+
 
 // Snap the game-camera vertical angle (pitch) to g_fp_pitch (degrees) with no smoothing. The view
 // arm is built from two angles: horizontal at gcb+0xac and vertical at gcb+0x164. We overwrite the

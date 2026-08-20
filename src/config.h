@@ -70,6 +70,8 @@ struct Config {
     bool  crosshair_outline;       // draw the dark halo behind the crosshair; default true
     bool  tp_invert_yaw;           // invert horizontal mouse-look in third_person; default false
     bool  fp_invert_yaw;           // invert horizontal mouse-look in first_person; default false
+    float tp_fov;                  // field of view in third_person (degrees; 0 = leave BG3 default)
+    float fp_fov;                  // field of view in first_person (degrees; 0 = leave BG3 default)
 };
 
 Config config_defaults();
