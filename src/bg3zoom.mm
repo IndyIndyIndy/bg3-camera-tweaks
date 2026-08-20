@@ -4,6 +4,7 @@
 #import <GameController/GameController.h>
 #import <AppKit/AppKit.h>
 #import <CoreGraphics/CoreGraphics.h>
+#import <objc/runtime.h>
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
@@ -82,6 +83,8 @@ static const size_t    kPitchFlatLimitOff[] = {0x178, 0x17c};
 // component is the eye-height raise. (+0x64/+0x70 shift sideways — not what we want.)
 static const size_t    kHeightDefOff        = 0x68;   // default camera target vertical offset
 static const size_t    kHeightCtrlOff       = 0x74;   // controller camera target vertical offset
+static const size_t    kLatDefOff           = 0x64;   // default camera target lateral offset (over-the-shoulder)
+static const size_t    kLatCtrlOff          = 0x70;   // controller camera target lateral offset
 
 // Read from our own process without faulting on an invalid address.
 static bool safe_read(uintptr_t addr, void* out, size_t n) {
@@ -177,7 +180,7 @@ static uintptr_t resolve_config_root(intptr_t slide) {
 // Vanilla values captured once, before we write anything, so disabling a feature at
 // runtime restores the original instead of leaving our last value behind.
 static constexpr size_t kNumSub = sizeof(kSubblocks) / sizeof(kSubblocks[0]);
-static struct { float maxz, minz, pitch[4], plimit[2], hdef, hctrl; } g_orig[kNumSub];
+static struct { float maxz, minz, pitch[4], plimit[2], hdef, hctrl, latdef, latctrl; } g_orig[kNumSub];
 static bool g_orig_captured = false;
 
 // Writes value if the current field is a plausible config float and actually differs;
@@ -371,6 +374,8 @@ bool apply_value_tweaks(const Config& cfg) {
             for (size_t j = 0; j < 2; j++) g_orig[i].plimit[j] = *(float*)(sub + kPitchFlatLimitOff[j]);
             g_orig[i].hdef  = *(float*)(sub + kHeightDefOff);
             g_orig[i].hctrl = *(float*)(sub + kHeightCtrlOff);
+            g_orig[i].latdef  = *(float*)(sub + kLatDefOff);
+            g_orig[i].latctrl = *(float*)(sub + kLatCtrlOff);
         }
         g_orig_captured = true;
     }
@@ -431,11 +436,11 @@ bool apply_value_tweaks(const Config& cfg) {
     for (size_t i = 0; i < kNumSub; i++) {
         uintptr_t sub = config_root + kSubblocks[i];
         bool exploration = (i == 0);
-        float mx = g_orig[i].maxz, mn = g_orig[i].minz, raise = 0.0f;
+        float mx = g_orig[i].maxz, mn = g_orig[i].minz, raise = 0.0f, side = 0.0f;
         bool flatten = false;
 
         if (exploration && mode == CAM_FIRST_PERSON) { mx = fpMax; mn = fpMin; raise = fminf(3.0f, fmaxf(-1.0f, cfg.fp_eye_height)); }
-        else if (exploration && mode == CAM_THIRD_PERSON) { mx = tpMax; mn = tpMin; raise = fminf(3.0f, fmaxf(-1.0f, cfg.tp_eye_height)); }
+        else if (exploration && mode == CAM_THIRD_PERSON) { mx = tpMax; mn = tpMin; raise = fminf(3.0f, fmaxf(-1.0f, cfg.tp_eye_height)); side = fminf(4.0f, fmaxf(-4.0f, cfg.tp_side_offset)); }
         else if (mode == CAM_NORMAL) {
             if (nrmMax > 0.0f) mx = nrmMax;
             if (nrmMin > 0.0f) mn = nrmMin;
@@ -455,6 +460,8 @@ bool apply_value_tweaks(const Config& cfg) {
         if (exploration) {
             wrote |= set_field(sub + kHeightDefOff,  g_orig[i].hdef  + raise, "eye height", kSubblocks[i]);
             wrote |= set_field(sub + kHeightCtrlOff, g_orig[i].hctrl + raise, "eye height ctrl", kSubblocks[i]);
+            wrote |= set_field(sub + kLatDefOff,  g_orig[i].latdef  + side, "side offset", kSubblocks[i]);
+            wrote |= set_field(sub + kLatCtrlOff, g_orig[i].latctrl + side, "side offset ctrl", kSubblocks[i]);
         }
     }
     return wrote;
@@ -856,6 +863,41 @@ static void set_mouse_capture(bool on) {
     cur = on;
 }
 
+// Crosshair reticle: while aiming (captured) with crosshair enabled, replace BG3's own hand/arrow
+// cursor with a drawn crosshair. BG3 re-sets its cursor every frame, so we swizzle -[NSCursor set]
+// and substitute our cursor whenever the override is active; otherwise BG3's cursor passes through.
+static NSCursor* g_crosshair_cursor = nil;
+static IMP g_oc_set_orig = nullptr;
+static void my_cursor_set(id self, SEL cmd) {
+    if (g_mouse_capture_want && g_crosshair && g_crosshair_cursor)
+        ((void(*)(id, SEL))g_oc_set_orig)(g_crosshair_cursor, cmd);   // force our crosshair
+    else
+        ((void(*)(id, SEL))g_oc_set_orig)(self, cmd);                 // let BG3's cursor through
+}
+static NSCursor* make_crosshair_cursor() {
+    CGFloat s = 30, c = s / 2, gap = 4, len = 8;
+    NSImage* img = [[NSImage alloc] initWithSize:NSMakeSize(s, s)];
+    [img lockFocus];
+    NSBezierPath* p = [NSBezierPath bezierPath];
+    [p moveToPoint:NSMakePoint(c, c - gap)]; [p lineToPoint:NSMakePoint(c, c - gap - len)];
+    [p moveToPoint:NSMakePoint(c, c + gap)]; [p lineToPoint:NSMakePoint(c, c + gap + len)];
+    [p moveToPoint:NSMakePoint(c - gap, c)]; [p lineToPoint:NSMakePoint(c - gap - len, c)];
+    [p moveToPoint:NSMakePoint(c + gap, c)]; [p lineToPoint:NSMakePoint(c + gap + len, c)];
+    [[NSColor colorWithWhite:0.0 alpha:0.55] set]; [p setLineWidth:4.0]; [p stroke];  // dark halo
+    [[NSColor colorWithWhite:1.0 alpha:0.95] set]; [p setLineWidth:2.0]; [p stroke];  // white lines
+    NSBezierPath* dot = [NSBezierPath bezierPathWithOvalInRect:NSMakeRect(c - 1.0, c - 1.0, 2.0, 2.0)];
+    [[NSColor whiteColor] set]; [dot fill];
+    [img unlockFocus];
+    return [[NSCursor alloc] initWithImage:img hotSpot:NSMakePoint(c, c)];
+}
+static void crosshair_setup_once() {
+    if (g_crosshair_cursor) return;
+    g_crosshair_cursor = make_crosshair_cursor();
+    Method m = class_getInstanceMethod([NSCursor class], @selector(set));
+    if (m) { g_oc_set_orig = method_getImplementation(m); method_setImplementation(m, (IMP)my_cursor_set); }
+    log_line("crosshair cursor: %s", (m && g_crosshair_cursor) ? "installed" : "FAILED");
+}
+
 // Feed (or clear) the scripted WASD move vector into the config object. When on, route + enable the
 // scripted-input branch and write the 2D vector (engine rotates it camera-relative). When off,
 // disable and restore the route toggle to its captured original so vanilla/controller move is intact.
@@ -900,6 +942,7 @@ static void mouse_input_setup_once() {
                     usingBlock:^(NSNotification*) { g_app_active = false; }];
         [nc addObserverForName:NSApplicationDidBecomeActiveNotification object:nil queue:nil
                     usingBlock:^(NSNotification*) { g_app_active = true; }];
+        crosshair_setup_once();   // drawn reticle that replaces BG3's cursor while aiming
         NSEventMask mask = NSEventMaskMouseMoved | NSEventMaskLeftMouseDragged |
                            NSEventMaskRightMouseDragged | NSEventMaskOtherMouseDragged |
                            NSEventMaskKeyDown | NSEventMaskKeyUp;

@@ -35,6 +35,7 @@ struct Config {
     float tp_yaw_speed;     // horizontal-look (turn) speed; default 1.0
     bool  tp_invert_pitch;  // invert vertical look; default false
     float tp_eye_height;    // additive eye/camera-target height (world units); default 0.0
+    float tp_side_offset;   // over-the-shoulder lateral camera offset (world units, +/-); default 0.0
 
     // first_person (ego): look + WASD, own model hidden, camera at eye distance.
     float fp_min_zoom;      // fixed min distance; default 0.1

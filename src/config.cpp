@@ -12,6 +12,7 @@ Config config_defaults() {
                    /*nrm_max_zoom*/30.0f, /*nrm_min_zoom*/0.5f, /*nrm_flatten*/false, /*nrm_pitch*/20.0f,
                    /*tp_min_zoom*/1.0f, /*tp_max_zoom*/3.5f, /*tp_pitch_speed*/1.0f,
                    /*tp_yaw_speed*/1.0f, /*tp_invert_pitch*/false, /*tp_eye_height*/0.0f,
+                   /*tp_side_offset*/0.0f,
                    /*fp_min_zoom*/0.01f, /*fp_max_zoom*/0.01f, /*fp_pitch_speed*/2.0f,
                    /*fp_yaw_speed*/1.5f, /*fp_invert_pitch*/false, /*fp_hide_model*/true,
                    /*fp_eye_height*/0.07f };
@@ -122,6 +123,7 @@ void config_parse_string(const char* text, Config& cfg) {
                 else if (!strcmp(k, "tp_yaw_speed"))    parse_float(v, cfg.tp_yaw_speed);
                 else if (!strcmp(k, "tp_invert_pitch")) parse_bool(v, cfg.tp_invert_pitch);
                 else if (!strcmp(k, "tp_eye_height"))   parse_float_any(v, cfg.tp_eye_height);
+                else if (!strcmp(k, "tp_side_offset"))  parse_float_any(v, cfg.tp_side_offset);
                 else if (!strcmp(k, "fp_min_zoom"))     parse_float(v, cfg.fp_min_zoom);
                 else if (!strcmp(k, "fp_max_zoom"))     parse_float(v, cfg.fp_max_zoom);
                 else if (!strcmp(k, "fp_pitch_speed"))  parse_float(v, cfg.fp_pitch_speed);
@@ -270,6 +272,7 @@ Config load_config() {
                 "tp_yaw_speed    = 1.0    # how fast turning left/right responds (bigger = faster)\n"
                 "tp_invert_pitch = false  # true = push up to look down (inverted vertical look)\n"
                 "tp_eye_height   = 0.0    # nudge the look point up (+) or down (-), in world units\n"
+                "tp_side_offset  = 0.0    # over-the-shoulder: shift camera sideways so you're off-centre (+/-)\n"
                 "\n"
                 "\n"
                 "# ============================================================================\n"

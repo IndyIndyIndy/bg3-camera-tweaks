@@ -1,7 +1,8 @@
 # BG3MacCameraTweaks — TODO
 
 
-für third person konfigurierbar machen: die kamera etwas seitlich verschiebbar (over the shoulder), damit der charakter nicht genau im fadenkreuz platziert ist.
+
+klicken wir auf irgendeine position in der welt, läuft der character automatisch dorthin - das ist vanilla so. wir könnten das per config-option in fps und tps deaktivieren. 
 
 cursor-selektion manchmal noch "weird" in egoperspektive?
 
