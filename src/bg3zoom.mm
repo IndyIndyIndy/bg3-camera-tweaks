@@ -204,6 +204,7 @@ static volatile float g_fp_pitch      = 20.0f;  // current driven vertical angle
 // Per-mode look sensitivity (config storage).
 static volatile float g_fp_speed = 1.0f, g_fp_yaw_speed = 1.0f; static volatile bool g_fp_invert = false;
 static volatile float g_tp_speed = 1.0f, g_tp_yaw_speed = 1.0f; static volatile bool g_tp_invert = false;
+static volatile float g_tp_view_dist = 3.5f;    // third-person camera distance (≈ tp_max_zoom); pick-ray offset uses it
 static volatile bool  g_fp_hide_model = true;   // cfg.fp_hide_model (live-toggleable)
 // Active look sensitivity for the current mode (set per frame from the mode above).
 static volatile float g_look_speed = 1.0f, g_look_yaw = 1.0f; static volatile bool g_look_invert = false;
@@ -292,6 +293,7 @@ bool apply_value_tweaks(const Config& cfg) {
     float fpMin = fminf(fpMax - 0.05f, fmaxf(0.02f, cfg.fp_min_zoom));
     float tpMax = fminf(50.0f, fmaxf(0.3f, cfg.tp_max_zoom));
     float tpMin = fminf(tpMax - 0.05f, fmaxf(0.05f, cfg.tp_min_zoom));
+    g_tp_view_dist = tpMax;   // for the third-person pick-ray forward offset
     // normal-mode classic tweaks (0/false = keep vanilla).
     float nrmMax   = cfg.nrm_max_zoom > 0.0f ? fminf(200.0f, cfg.nrm_max_zoom) : 0.0f;
     float nrmMin   = cfg.nrm_min_zoom > 0.0f ? cfg.nrm_min_zoom : 0.0f;
@@ -377,6 +379,16 @@ static const uintptr_t kChangeHoverStatic = 0x102fa1764;
 extern "C" uint8_t* g_hover_gateway = nullptr;
 static volatile uint64_t g_pick_ignore_handle = 0;  // controlled char to exclude from hover (0 = none)
 static const uint64_t kUnassignedHandle = 0xFFC0000000000000ULL;
+
+// Sixth hook: rf::RenderView::ScreenToWorldPos(rv, screenX, screenY, Vector3f& out1, Vector3f& out2,
+// bool) @ 0x1064239e0 — builds the cursor pick ray in DoPick. We push the near/origin endpoint (out1)
+// forward past the controlled character so the pick ray starts in front of it and hits the object
+// ahead instead of the player's own collider. Scoped to DoPick's two call sites via the return addr.
+static const uintptr_t kScreenToWorldStatic = 0x1064239e0;
+static const uintptr_t kDoPickRet1 = 0x1035cfb40;   // return addr of DoPick's cone-ray call
+static const uintptr_t kDoPickRet2 = 0x1035cfbb4;   // return addr of DoPick's centre-ray call
+extern "C" uint8_t* g_s2w_gateway = nullptr;
+static volatile float g_pick_ray_clear = 0.0f;      // metres to advance the ray origin (0 = off)
 
 
 
@@ -506,6 +518,47 @@ extern "C" void on_change_hover(void* self, void* playerId, void* inputData, voi
 }
 __attribute__((naked)) static void hover_entry() {
     __asm__ volatile(CAM_TRAMPOLINE("_on_change_hover", "_g_hover_gateway"));
+}
+
+// Advance the pick ray's near endpoint (out1) toward the far endpoint (out2) by g_pick_ray_clear
+// metres, but only for DoPick's ray calls (identified by the caller return address). Runs AFTER the
+// original filled out1/out2.
+extern "C" void on_screen_to_world(void* out1, void* out2, void* lr) {
+    float clear = g_pick_ray_clear;
+    if (clear <= 0.0f || !out1 || !out2) return;
+    uintptr_t rel = (uintptr_t)lr - (uintptr_t)g_slide;
+    if (rel != kDoPickRet1 && rel != kDoPickRet2) return;
+    // out1 = near endpoint (eye), out2 = far endpoint; push the near point `clear` metres toward the
+    // far point so the pick segment starts in front of the player capsule.
+    float* a = (float*)out1;
+    float* b = (float*)out2;
+    float dx = b[0] - a[0], dy = b[1] - a[1], dz = b[2] - a[2];
+    float len = sqrtf(dx * dx + dy * dy + dz * dz);
+    if (len <= 0.001f) return;
+    float k = clear / len;
+    if (k >= 1.0f) return;   // never advance past the far endpoint (degenerate ray)
+    a[0] += dx * k; a[1] += dy * k; a[2] += dz * k;
+}
+// Post trampoline: run the original (fills out1/out2), then call the handler with out1(x1), out2(x2)
+// and the caller's return address, then return to the caller.
+__attribute__((naked)) static void s2w_entry() {
+    __asm__ volatile(
+        "sub sp, sp, #0x40\n"
+        "stp x0, x1, [sp, #0x00]\n"
+        "stp x2, x3, [sp, #0x10]\n"
+        "str x30, [sp, #0x20]\n"
+        "adrp x16, _g_s2w_gateway@PAGE\n"
+        "ldr x16, [x16, _g_s2w_gateway@PAGEOFF]\n"
+        "blr x16\n"                          // original: fills *out1/*out2, returns success bool in x0
+        "str x0, [sp, #0x28]\n"              // SAVE the return value (caller checks it)
+        "ldr x0, [sp, #0x08]\n"              // out1
+        "ldr x1, [sp, #0x10]\n"              // out2
+        "ldr x2, [sp, #0x20]\n"              // caller LR
+        "bl _on_screen_to_world\n"
+        "ldr x0, [sp, #0x28]\n"              // RESTORE the return value
+        "ldr x30, [sp, #0x20]\n"
+        "add sp, sp, #0x40\n"
+        "ret\n");
 }
 
 static bool cam_is_pcrel(uint32_t w) {
@@ -848,6 +901,12 @@ extern "C" void on_camera_update(void* x0, void* x1, void* x2) {
     // "nothing" while centred on yourself; picking the object strictly behind you isn't reachable
     // through any stable engine lever — see tools/re_notes.md.)
     g_pick_ignore_handle = kbmLook ? controlled_char_handle(g_slide) : 0;
+    // Push the cursor pick ray past the player so it hits the object in front. First-person: the
+    // camera sits at the player, so ~1.2 m clears the capsule. Third-person: the camera is ~tp view
+    // distance behind the player, so advance the near endpoint that far plus a capsule margin.
+    if (!kbmLook)                        g_pick_ray_clear = 0.0f;
+    else if (mode == CAM_FIRST_PERSON)   g_pick_ray_clear = 1.2f;
+    else                                 g_pick_ray_clear = g_tp_view_dist + 0.6f;
 
     // WASD → direct movement (mouse/keyboard first-person only). Build a 2D vector from the tracked
     // keys; the engine rotates it camera-relative and steers the character. Zero → the task stops.
@@ -958,6 +1017,7 @@ static void bg3zoom_init() {
     cam_install_detour(kCameraUpdateStatic, camupd_entry, &g_camupd_gateway);
     cam_install_detour(kSetGameMenuOpenStatic, menuhook_entry, &g_menuhook_gateway);
     cam_install_detour(kChangeHoverStatic, hover_entry, &g_hover_gateway);       // null self as the hovered entity
+    cam_install_detour(kScreenToWorldStatic, s2w_entry, &g_s2w_gateway);          // push pick ray past self
     patch_nop_cbz(kMoveGateNopStatic, bg3.slide);  // defeat the controller-only gate on direct movement
 
     mouse_input_setup_once();   // NSEvent monitor for mouse-look deltas + the KBM toggle key

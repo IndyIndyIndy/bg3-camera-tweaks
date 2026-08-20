@@ -73,6 +73,8 @@ Inline arm64 detour (LDR x16,#8 / BR x16 / .quad), pre- or post-update trampolin
 | `ecl::PlayerManager::SetCameraOnPlayerRenderView(short, EntityRef const&, ...)` | `0x1030f17f4` | capture controlled player + camera entity on (re)bind |
 | `ecs::…SystemUpdate<ecl::CameraSystem>(System&, EntityWorld&, GameTime const&)` | `0x1010108a0` | per-frame: drive pitch/yaw (post-update) + hide model |
 | `gui::ViewModelProvider::SetIsGameMenuOpen(this, short playerId, bool isOpen)` | `0x102a0fe4c` | capture ESC/pause-menu open flag (w2); release cursor / disengage while open |
+| `ecl::GameInput::ChangeHoveredItemChar(this, short, TPlayerInputData&, EntityRef*)` | `0x102fa1764` | null out self as the hovered entity (see cursor section) |
+| `rf::RenderView::ScreenToWorldPos(float, float, Vector3f&, Vector3f&, bool) const` | `0x1064239e0` | POST: advance the pick-ray near endpoint past the player (see cursor section) — MUST preserve w0 |
 
 ### Input event layout (`ls::InputEvent`, from OnInputEvent x2)
 `+0x00` event id; `+0x08`/`+0x0c` and `+0x14`/`+0x18` = stick magnitude (each duplicated).
@@ -120,7 +122,30 @@ reticle. To stop the centred (own) character from being the cursor selection:
   `0xFFC0000000000000`, world 0) before the original runs → self is never hovered/selected.
 - Global `ecl::GameInput::m_ptr` @ `0x108a24148` (not needed for the hook).
 
-### Dead ends for "hover the object BEHIND the player" (all confirmed unreachable)
+### SOLVED — "hover the object BEHIND the player" (ray-origin offset)
+The clean lever is the **pick ray**, not the entity. The KBM hover ray is built in
+`ecl::PickingHelper::DoPick` (`0x1035cf96c`) by calling `rf::RenderView::ScreenToWorldPos`
+(`0x1064239e0`), which fills two `Vector3f&` out-params: **out1 = near/eye point (x1), out2 =
+far point (x2)** — a world-space segment (confirmed by dumping: out1 y≈eye, out2 far below,
+span≈1090 m). DoPick copies them into a `{start,end}` pair and raycasts start→end.
+
+We POST-hook `ScreenToWorldPos` and, only when a KBM action mode is engaged **and** the caller
+return address is one of DoPick's two `bl` sites, advance the near endpoint toward the far one so
+the segment starts *in front of* the player capsule:
+- ret `0x1035cfb40` = the controller cone-scan loop call (gated by the controller byte `0x108b25d70`
+  at DoPick+288, so it never fires in KBM).
+- ret `0x1035cfbb4` = the **KBM single-ray** call (the one we actually hit).
+
+`clear` distance: first-person ≈ 1.2 m (camera at the player, clears the ~0.4 m capsule);
+third-person ≈ `tp_max_zoom + 0.6 m` (camera sits that far behind the player). Reversible,
+entity-agnostic, no persistent state; gated to FP/TP KBM + the DoPick return addresses.
+
+**CRITICAL trampoline detail:** `ScreenToWorldPos` returns a **success bool in `w0`**, and DoPick
+rejects the pick when it's false (`cbz w0,…` / `mov x22,x0`). A POST trampoline MUST save x0 across
+the handler call and restore it before `ret` — clobbering it (e.g. loading out1 into x0 to pass to
+the handler) makes *every* pick fail, which looks exactly like "targeting is completely broken."
+
+### Earlier dead ends for the same goal (entity-side; all confirmed unreachable)
 - `ecl::PickingHelper::CanObjectBeTarget` @ `0x1035d9b78` — only the ability/selectable-target scan;
   never fires for the plain exploration hover (verified: hook installed, handler never entered).
 - Per-hit pick predicates `ls::IsFading` (`0x105e0d2dc`) / `ecl::IsOnClosedRoom` (`0x1034a3bc0`,
@@ -136,8 +161,9 @@ reticle. To stop the centred (own) character from being the cursor selection:
   paths (`InRangeEntity`, `spell_cast::TargetingComponent`), not the plain KBM hover, which resolves
   a single closest hit and is controller-gated in `GameStateRunning::Update`. No behind-player entry
   to substitute.
-Conclusion: excluding self from selection is clean (the setter hook); seeing *past* the centred
-player to the object behind is not achievable with any stable lever found — aim slightly off instead.
+Conclusion: excluding self from selection is clean (the setter hook). Seeing *past* the centred
+player is not achievable entity-side, but IS solved on the ray (see the ScreenToWorldPos offset
+above) — that's the approach that shipped.
 
 ## Dead ends (recorded so they aren't retried)
 - Pinning `max == min` zoom for first-person → black screen (defeats camera collision).

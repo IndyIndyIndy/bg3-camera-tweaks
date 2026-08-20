@@ -1,8 +1,5 @@
 # BG3MacCameraTweaks — TODO
 
-dann versuchen wir doch den weg, im firstperson-mode das character-model einfach etwas vertikal nach unten zu klippen in den boden (ist eh unsichtbar).
-und für third-person versuchen wir später einen anderen schritt.
-
 crosshair
 
 ## Camera full-parity — bring "Native Camera Tweaks" to macOS (NEXT)
