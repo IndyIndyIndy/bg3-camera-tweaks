@@ -1,7 +1,7 @@
 # BG3MacCameraTweaks — TODO
 
 
-und wenn wir durch die modi togglen und auf "normal" zurückkommen, soll die kamera immer etwas rauszoomen (so auf zoom 15.0?), um zu verdeutlichen, dass wir wieder im top-down-view mode sind.
+für third person konfigurierbar machen: die kamera etwas seitlich verschiebbar (over the shoulder), damit der charakter nicht genau im fadenkreuz platziert ist.
 
 cursor-selektion manchmal noch "weird" in egoperspektive?
 

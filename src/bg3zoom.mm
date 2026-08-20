@@ -295,6 +295,9 @@ static volatile float g_fp_pitch      = 20.0f;  // current driven vertical angle
 static volatile float g_fp_speed = 1.0f, g_fp_yaw_speed = 1.0f; static volatile bool g_fp_invert = false;
 static volatile float g_tp_speed = 1.0f, g_tp_yaw_speed = 1.0f; static volatile bool g_tp_invert = false;
 static volatile float g_tp_view_dist = 3.5f;    // third-person camera distance (≈ tp_max_zoom); pick-ray offset uses it
+static volatile float g_expl_min = 3.5f, g_expl_max = 30.0f;  // last applied exploration min/max zoom
+static volatile int   g_zoom_pulse = 0;         // frames left of the "zoom out on returning to normal" pulse
+static const float    kNormalReturnZoom = 15.0f;  // distance to snap out to when cycling back to normal
 static volatile bool  g_fp_hide_model = true;   // cfg.fp_hide_model (live-toggleable)
 // Active look sensitivity for the current mode (set per frame from the mode above).
 static volatile float g_look_speed = 1.0f, g_look_yaw = 1.0f; static volatile bool g_look_invert = false;
@@ -442,6 +445,7 @@ bool apply_value_tweaks(const Config& cfg) {
 
         wrote |= set_field(sub + kMaxZoomOff, mx, "max zoom", kSubblocks[i]);
         if (mn > 0.0f && mn < mx) wrote |= set_field(sub + kMinZoomOff, mn, "min zoom", kSubblocks[i]);
+        if (exploration) { g_expl_min = (mn > 0.0f && mn < mx) ? mn : g_orig[i].minz; g_expl_max = mx; }  // for the normal-mode zoom-out pulse
         // Pitch curve: only normal-mode flatten writes it; action modes + non-flatten restore vanilla.
         for (size_t j = 0; j < 4; j++)
             wrote |= set_field(sub + kPitchCurveOff[j], flatten ? nrmPitch : g_orig[i].pitch[j], "pitch", kSubblocks[i]);
@@ -1007,6 +1011,28 @@ extern "C" void on_camera_update(void* x0, void* x1, void* x2) {
     // Engage (look + WASD) only in a non-vanilla mode, in free-roam, and not in a menu. Combat/dialog
     // keep BG3's vanilla cameras. Look = controller stick; kbmLook = captured mouse look.
     if (!active) g_tactical_on = false;          // tactical-cam tracking only meaningful in our modes
+    // Cycling back to normal → briefly zoom the camera out (top-down signal): raise the exploration
+    // min-zoom for ~0.75 s so the engine clamps the distance out toward ~15, then restore it. Only on
+    // an actual mode transition (not on load), and only if a wider view fits within the max.
+    {
+        static int prevModeZ = -1;
+        if (mode == CAM_NORMAL && prevModeZ != CAM_NORMAL && prevModeZ != -1) g_zoom_pulse = 45;
+        if (mode != CAM_NORMAL) g_zoom_pulse = 0;   // cancel a pending pulse if we left normal
+        prevModeZ = mode;
+        if (mode == CAM_NORMAL && g_zoom_pulse > 0 && g_config_root) {
+            uintptr_t sub = g_config_root + kSubblocks[0];
+            float curMax = 0.0f;
+            // Wait until normal-mode zoom is actually applied (max clearly bigger than the fp/tp maxes,
+            // which are <= ~3.5) — otherwise the block still holds the tiny fp/tp max and writing a
+            // large min would make min>max → invalid clamp → black screen.
+            if (safe_read(sub + kMaxZoomOff, &curMax, 4) && curMax >= 8.0f) {
+                g_zoom_pulse--;
+                float target = fminf(kNormalReturnZoom, curMax - 0.1f);   // keep strictly below max
+                float v = (g_zoom_pulse > 0) ? target : g_expl_min;
+                if (v > 0.0f && v < curMax) *(volatile float*)(sub + kMinZoomOff) = v;
+            }
+        }
+    }
     // Tactical camera (BG3's top-down combat overview, toggled with 'o') → step aside to the native
     // camera while it's active, like combat/dialog/menus do.
     bool engaged  = active && gcb && !g_menu_open && !g_tactical_on && fp_free_roam(gcb);
