@@ -14,8 +14,8 @@ Config config_defaults() {
                    /*nrm_max_zoom*/30.0f, /*nrm_min_zoom*/0.5f, /*nrm_flatten*/false, /*nrm_pitch*/20.0f,
                    /*nrm_return_zoom*/15.0f,
                    /*tp_min_zoom*/1.0f, /*tp_max_zoom*/3.5f, /*tp_pitch_speed*/1.0f,
-                   /*tp_yaw_speed*/1.0f, /*tp_invert_pitch*/false, /*tp_eye_height*/0.0f,
-                   /*tp_side_offset*/0.0f, /*tp_click_move*/false,
+                   /*tp_yaw_speed*/1.0f, /*tp_invert_pitch*/false, /*tp_eye_height*/0.15f,
+                   /*tp_side_offset*/0.35f, /*tp_click_move*/false,
                    /*tp_pitch_min*/-60.0f, /*tp_pitch_max*/75.0f,
                    /*fp_min_zoom*/0.01f, /*fp_max_zoom*/0.01f, /*fp_pitch_speed*/2.0f,
                    /*fp_yaw_speed*/1.5f, /*fp_invert_pitch*/false, /*fp_hide_model*/true,
@@ -24,8 +24,8 @@ Config config_defaults() {
                    /*mouse_sensitivity*/1.0f, /*controller_look_speed*/1.0f, /*controller_deadzone*/0.15f,
                    /*controller_toggle_double*/true, /*zoom_out_hold*/45, /*crosshair_opacity*/0.95f,
                    /*crosshair_outline*/true, /*tp_invert_yaw*/false, /*fp_invert_yaw*/false,
-                   /*tp_fov*/0.0f, /*fp_fov*/0.0f, /*look_smoothing*/0.0f,
-                   /*nrm_free_pitch*/false, /*nrm_pitch_key*/17 /* 't' */ };
+                   /*tp_fov*/0.0f, /*fp_fov*/55.0f, /*look_smoothing*/0.0f,
+                   /*nrm_free_pitch*/true, /*nrm_pitch_key*/17 /* 't' */ };
 }
 
 static void trim(char*& s, char*& end) {
@@ -340,7 +340,7 @@ Config load_config() {
                 "# With this on, HOLD the key below and drag the mouse up/down to tilt the camera;\n"
                 "# let go and the angle stays put (zoom then only changes distance, not the angle).\n"
                 "# Cycle away from normal and back to reset to BG3's automatic tilt.\n"
-                "nrm_free_pitch = false\n"
+                "nrm_free_pitch = true\n"
                 "# The key you HOLD to drag-tilt. Accepts a key name (letters, digits, f1-f12, tab,\n"
                 "# grave, ...). Pick one you don't need during play - it's swallowed while held.\n"
                 "nrm_pitch_key  = \"t\"\n"
@@ -358,8 +358,8 @@ Config load_config() {
                 "tp_invert_pitch = false  # true = push up to look down (inverted vertical look)\n"
                 "tp_invert_yaw   = false  # true = invert horizontal mouse-look\n"
                 "tp_fov          = 0      # field of view in degrees (0 = leave BG3 default; default is ~55)\n"
-                "tp_eye_height   = 0.0    # nudge the look point up (+) or down (-), in world units\n"
-                "tp_side_offset  = 0.0    # over-the-shoulder: shift camera sideways so you're off-centre (+/-)\n"
+                "tp_eye_height   = 0.15   # nudge the look point up (+) or down (-), in world units\n"
+                "tp_side_offset  = 0.35   # over-the-shoulder: shift camera sideways so you're off-centre (+/-)\n"
                 "tp_click_move   = false  # true = keep BG3 click-to-move; false = disable it (you move with WASD)\n"
                 "tp_pitch_min    = -60    # look-UP limit in degrees (more negative = look further up)\n"
                 "tp_pitch_max    = 75     # look-DOWN limit in degrees (larger = look further down)\n"
@@ -376,7 +376,7 @@ Config load_config() {
                 "fp_yaw_speed    = 1.5    # how fast turning left/right responds (bigger = faster)\n"
                 "fp_invert_pitch = false  # true = push up to look down (inverted vertical look)\n"
                 "fp_invert_yaw   = false  # true = invert horizontal mouse-look\n"
-                "fp_fov          = 0      # field of view in degrees (0 = leave BG3 default; default is ~55)\n"
+                "fp_fov          = 55     # field of view in degrees (0 = leave BG3 default; ~55 is BG3's normal)\n"
                 "fp_hide_model   = true   # hide your own character model so it doesn't fill the view\n"
                 "fp_eye_height   = 0.07   # raise (+) or lower (-) the eye height, in world units\n"
                 "fp_click_move   = false  # true = keep BG3 click-to-move; false = disable it (you move with WASD)\n"
