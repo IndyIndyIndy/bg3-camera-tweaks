@@ -109,6 +109,36 @@ Pointer to `{ EntityHandle @ +0x0 ; ecs::EntityWorld* @ +0x8 }`. This entity is 
 `ecl::HUB::m_ptr` @ `0x108a24c78` → client `EntityWorld = *(void**)(*(HUB**)0x108a24c78)`. (Not needed
 for the current path — the camera EntityRef carries its own world — but recorded for reference.)
 
+## Cursor targeting in third/first-person (KBM)
+The cursor is locked to screen centre (`CGWarpMouseCursorPosition` each frame + decouple) as an aim
+reticle. To stop the centred (own) character from being the cursor selection:
+- Hook `ecl::GameInput::ChangeHoveredItemChar(this, short playerId, TPlayerInputData&, EntityRef*)`
+  @ `0x102fa1764` — the single "what is hovered" setter (funnel for KBM + controller; sole caller
+  `ecl::GameStateRunning::Update` @ `0x102fc04ac`). Arg x3 = the new hovered `EntityRef`
+  `{handle@+0x0, world@+0x8}`; stored into `TPlayerInputData+0x10/+0x18`. When engaged and the new
+  handle == the controlled character, rewrite it to the unassigned sentinel (handle
+  `0xFFC0000000000000`, world 0) before the original runs → self is never hovered/selected.
+- Global `ecl::GameInput::m_ptr` @ `0x108a24148` (not needed for the hook).
+
+### Dead ends for "hover the object BEHIND the player" (all confirmed unreachable)
+- `ecl::PickingHelper::CanObjectBeTarget` @ `0x1035d9b78` — only the ability/selectable-target scan;
+  never fires for the plain exploration hover (verified: hook installed, handler never entered).
+- Per-hit pick predicates `ls::IsFading` (`0x105e0d2dc`) / `ecl::IsOnClosedRoom` (`0x1034a3bc0`,
+  called from the pick loop in `GameObjectPick::ExecuteWTKernel` @ `0x1035cc068`) — forcing them true
+  for self drops the self hit, BUT they are SHARED predicates: forcing `IsOnClosedRoom` true also
+  makes the camera-follow system treat the char as occluded → **camera stops following** (observed).
+- Flipping the character's pick physics group (`ls::PhysicsObject+0x60`, pick mask `0x0004CA20`, via
+  `SetPhysicsGroup` @ `0x10607c3e0`, component via `GetComponent<ls::PhysicsComponent>` @ `0x102f00e70`)
+  — the selectable collider has **no stable offset** in PhysicsComponent (data-driven; at pc+0x28 one
+  session, pc+0x00[n]/pc+0x40[n] another), so it can't be reliably reached/flipped. The one at pc+0
+  is the movement capsule (group `0x00800200`).
+- Pick-buffer substitution — the multi-hit, distance-sorted buffers belong to the targeting/spell
+  paths (`InRangeEntity`, `spell_cast::TargetingComponent`), not the plain KBM hover, which resolves
+  a single closest hit and is controller-gated in `GameStateRunning::Update`. No behind-player entry
+  to substitute.
+Conclusion: excluding self from selection is clean (the setter hook); seeing *past* the centred
+player to the object behind is not achievable with any stable lever found — aim slightly off instead.
+
 ## Dead ends (recorded so they aren't retried)
 - Pinning `max == min` zoom for first-person → black screen (defeats camera collision).
 - Writing `GameCameraBehavior+0x1e0` (smoothed pitch cache) → held our value but the renderer ignored

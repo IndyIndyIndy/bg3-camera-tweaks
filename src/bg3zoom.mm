@@ -213,6 +213,8 @@ static volatile bool  g_fp_seed       = false;  // seed g_fp_pitch from the live
 // the main thread and consumed each frame; when engaged we hide+decouple the cursor.
 static volatile double g_mouse_dx = 0.0, g_mouse_dy = 0.0;  // accumulated mouse deltas since last consume
 static volatile bool   g_mouse_capture_want = false;         // NSEvent monitor accumulates only when true
+static volatile bool   g_crosshair          = true;          // show the centre-locked cursor as an aim reticle
+static volatile bool   g_app_active          = true;          // false when the game is not the focused app (alt-tabbed)
 static const float kMouseYawScale   = 0.15f;  // degrees per mouse pixel (× fp_yaw_speed)
 static const float kMousePitchScale = 0.15f;  // degrees per mouse pixel (× fp_pitch_speed)
 
@@ -278,6 +280,7 @@ bool apply_value_tweaks(const Config& cfg) {
     g_fp_yaw_speed = fminf(10.0f, fmaxf(0.05f, cfg.fp_yaw_speed));
     g_fp_invert    = cfg.fp_invert_pitch;
     g_fp_hide_model = cfg.fp_hide_model;
+    g_crosshair    = cfg.crosshair;
     g_tp_speed     = fminf(30.0f, fmaxf(0.05f, cfg.tp_pitch_speed));
     g_tp_yaw_speed = fminf(10.0f, fmaxf(0.05f, cfg.tp_yaw_speed));
     g_tp_invert    = cfg.tp_invert_pitch;
@@ -364,6 +367,18 @@ static intptr_t g_slide = 0;  // cached main-executable slide (set at init)
 static const uintptr_t kSetGameMenuOpenStatic = 0x102a0fe4c;
 extern "C" uint8_t* g_menuhook_gateway = nullptr;
 static volatile bool g_menu_open = false;
+
+// Fifth hook: ecl::GameInput::ChangeHoveredItemChar(this, playerId, TPlayerInputData&, EntityRef*).
+// The single funnel for "what the cursor is hovering". In first/third-person the controlled character
+// is centred under the aim reticle and would be hovered/selected instead of the world behind it, so
+// when engaged and the new hovered handle == the controlled character we rewrite the EntityRef to
+// the engine's "unassigned" sentinel before the original stores it → self is never hovered.
+static const uintptr_t kChangeHoverStatic = 0x102fa1764;
+extern "C" uint8_t* g_hover_gateway = nullptr;
+static volatile uint64_t g_pick_ignore_handle = 0;  // controlled char to exclude from hover (0 = none)
+static const uint64_t kUnassignedHandle = 0xFFC0000000000000ULL;
+
+
 
 // Save caller-clobberable regs, call handler, restore, tail-jump to the gateway (original code).
 #define CAM_TRAMPOLINE(handler, gwsym)                    \
@@ -478,6 +493,19 @@ extern "C" void on_set_game_menu_open(void* self, void* playerId, void* isOpen) 
 }
 __attribute__((naked)) static void menuhook_entry() {
     __asm__ volatile(CAM_TRAMPOLINE("_on_set_game_menu_open", "_g_menuhook_gateway"));
+}
+
+// Rewrite the hovered EntityRef (x3) to "nothing" when it's the controlled character (so the cursor
+// never hovers/selects the player in first/third-person). Runs before the original stores it.
+extern "C" void on_change_hover(void* self, void* playerId, void* inputData, void* entref) {
+    (void)self; (void)playerId; (void)inputData;
+    if (g_pick_ignore_handle && entref && *(uint64_t*)entref == g_pick_ignore_handle) {
+        *(uint64_t*)entref = kUnassignedHandle;                 // handle = unassigned
+        *(uint64_t*)((uint8_t*)entref + 8) = 0;                 // world = null
+    }
+}
+__attribute__((naked)) static void hover_entry() {
+    __asm__ volatile(CAM_TRAMPOLINE("_on_change_hover", "_g_hover_gateway"));
 }
 
 static bool cam_is_pcrel(uint32_t w) {
@@ -627,13 +655,27 @@ static void drive_mouselook(void* gcb, intptr_t slide) {
     ((SetRotation_fn)(kSetRotationFn + (uintptr_t)slide))(gcb, yaw, false, false);
 }
 
-// Hide + decouple the hardware cursor (FPS capture), or restore it. Safe to call from any thread.
+// Warp the cursor to the centre of the main display (aim reticle for third/first-person picking).
+static void warp_cursor_center() {
+    CGDirectDisplayID d = CGMainDisplayID();
+    CGWarpMouseCursorPosition(CGPointMake(CGDisplayPixelsWide(d) * 0.5, CGDisplayPixelsHigh(d) * 0.5));
+}
+
+// Capture: decouple the hardware cursor (so movement only yields look deltas) and lock it to screen
+// centre. Kept visible as an aim reticle unless crosshair is off. Restore on release.
 static void set_mouse_capture(bool on) {
     static bool cur = false;
-    if (on == cur) return;
+    static bool hidden = false;
+    if (on && !cur) { CGAssociateMouseAndMouseCursorPosition(false); warp_cursor_center(); }
+    if (!on && cur) {
+        if (hidden) { CGDisplayShowCursor(kCGDirectMainDisplay); hidden = false; }
+        CGAssociateMouseAndMouseCursorPosition(true);
+    }
+    if (on) {  // keep the reticle visibility in sync with crosshair (live-toggleable)
+        if (!g_crosshair && !hidden) { CGDisplayHideCursor(kCGDirectMainDisplay); hidden = true; }
+        else if (g_crosshair && hidden) { CGDisplayShowCursor(kCGDirectMainDisplay); hidden = false; }
+    }
     cur = on;
-    if (on) { CGAssociateMouseAndMouseCursorPosition(false); CGDisplayHideCursor(kCGDirectMainDisplay); }
-    else    { CGAssociateMouseAndMouseCursorPosition(true);  CGDisplayShowCursor(kCGDirectMainDisplay); }
 }
 
 // Feed (or clear) the scripted WASD move vector into the config object. When on, route + enable the
@@ -662,6 +704,7 @@ static void fp_release() {
     g_fp_look = false;
     g_mouse_capture_want = false;
     g_wasd = 0;
+    g_pick_ignore_handle = 0;
     set_mouse_capture(false);
     move_feed(g_config_root, false, 0.0f, 0.0f);
 }
@@ -672,6 +715,12 @@ static void mouse_input_setup_once() {
     static bool done = false;
     if (done) return; done = true;
     dispatch_async(dispatch_get_main_queue(), ^{
+        // Track app focus so we release the locked cursor when the game is alt-tabbed away.
+        NSNotificationCenter* nc = [NSNotificationCenter defaultCenter];
+        [nc addObserverForName:NSApplicationDidResignActiveNotification object:nil queue:nil
+                    usingBlock:^(NSNotification*) { g_app_active = false; }];
+        [nc addObserverForName:NSApplicationDidBecomeActiveNotification object:nil queue:nil
+                    usingBlock:^(NSNotification*) { g_app_active = true; }];
         NSEventMask mask = NSEventMaskMouseMoved | NSEventMaskLeftMouseDragged |
                            NSEventMaskRightMouseDragged | NSEventMaskOtherMouseDragged |
                            NSEventMaskKeyDown | NSEventMaskKeyUp;
@@ -715,6 +764,20 @@ static void* controlled_visual(intptr_t slide) {
     return ((GetVisual_fn)(kCharGetVisualFn + (uintptr_t)slide))(ch);
 }
 
+// The controlled character's own entity handle (Char+0x28), or 0. Used to exclude it from picking.
+static uint64_t controlled_char_handle(intptr_t slide) {
+    void* pm = (void*)g_player_manager;
+    if (!pm) return 0;
+    int32_t count = 0; uintptr_t arr = 0;
+    if (!safe_read((uintptr_t)pm + 0x134, &count, 4) || count <= 0 || count > 64) return 0;
+    if (!safe_read((uintptr_t)pm + 0x138, &arr, 8) || arr < 0x10000) return 0;
+    void* ch = ((GetLocalPlayer_fn)(kGetLocalPlayerFn + (uintptr_t)slide))(pm, (short)g_user_id);
+    if (!ch) return 0;
+    uint64_t h = 0;
+    safe_read((uintptr_t)ch + 0x28, &h, 8);
+    return h;
+}
+
 // Hide the controlled character each frame when want_hide; when the player swaps, re-show the
 // previously hidden visual first. Re-applied every frame (the visibility cull flag is recomputed by
 // other systems). When want_hide is false (FP off/toggled off, flag off, or in combat/dialog) it
@@ -749,6 +812,7 @@ extern "C" void on_camera_update(void* x0, void* x1, void* x2) {
     // (a cheap, fault-free proxy for "we're in a stable, loaded world"). This holds off during the
     // long load/teardown windows where the ECS is half-built and the calls would crash.
     if (!g_config_root || !config_root_live(g_config_root)) { fp_release(); return; }
+    if (!g_app_active) { fp_release(); return; }  // alt-tabbed away → release the cursor, don't engage
     if (g_bind_settle > 0) { g_bind_settle--; fp_release(); return; }
     void* gcb = resolve_gcb(g_slide);
     bool controllerMode = controller_active(g_slide);
@@ -774,9 +838,16 @@ extern "C" void on_camera_update(void* x0, void* x1, void* x2) {
     anyLookPrev = anyLook;
 
     if (look)         drive_pitch_tick(gcb, g_slide);
-    else if (kbmLook) drive_mouselook(gcb, g_slide);
+    else if (kbmLook) { drive_mouselook(gcb, g_slide); warp_cursor_center(); }  // keep cursor centred (aim reticle)
     // Hide the model only in first-person; third-person keeps it visible (over-the-shoulder).
     model_hide_tick(engaged && mode == CAM_FIRST_PERSON && g_fp_hide_model, g_slide);
+    // Exclude the controlled character from cursor picking in KBM look (it's centred under the
+    // reticle). Controller uses its own targeting, so only do this for mouse/keyboard.
+    // In mouse/keyboard look, exclude the controlled character from cursor selection so you never
+    // accidentally select/click/move-to your own (centred) character. (The cursor simply reports
+    // "nothing" while centred on yourself; picking the object strictly behind you isn't reachable
+    // through any stable engine lever — see tools/re_notes.md.)
+    g_pick_ignore_handle = kbmLook ? controlled_char_handle(g_slide) : 0;
 
     // WASD → direct movement (mouse/keyboard first-person only). Build a 2D vector from the tracked
     // keys; the engine rotates it camera-relative and steers the character. Zero → the task stops.
@@ -886,6 +957,7 @@ static void bg3zoom_init() {
     cam_install_detour(kSetCameraTargetStatic, pmgr_entry, &g_pmgr_gateway);
     cam_install_detour(kCameraUpdateStatic, camupd_entry, &g_camupd_gateway);
     cam_install_detour(kSetGameMenuOpenStatic, menuhook_entry, &g_menuhook_gateway);
+    cam_install_detour(kChangeHoverStatic, hover_entry, &g_hover_gateway);       // null self as the hovered entity
     patch_nop_cbz(kMoveGateNopStatic, bg3.slide);  // defeat the controller-only gate on direct movement
 
     mouse_input_setup_once();   // NSEvent monitor for mouse-look deltas + the KBM toggle key

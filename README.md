@@ -106,10 +106,17 @@ distance, third-person keeps the model and pulls the camera back (`tp_max_zoom`)
 
 - **Controller:** the right stick's **vertical** axis looks up/down (drives camera pitch instantly);
   **horizontal** turns. The left stick moves as usual. Double-tap **R3** to drop to normal and back.
-- **Mouse/keyboard:** captured **FPS mouse-look** — the cursor is hidden and the mouse looks around;
-  **WASD** moves your character (camera-relative). BG3 has no native keyboard strafing, so the mod
-  feeds the engine's own direct-movement path while a mode is engaged (the engine steers, animates
-  and network-syncs normally). The toggle key drops to normal and back.
+- **Mouse/keyboard:** captured **FPS mouse-look** — the mouse looks around and **WASD** moves your
+  character (camera-relative). BG3 has no native keyboard strafing, so the mod feeds the engine's own
+  direct-movement path while a mode is engaged (the engine steers, animates and network-syncs
+  normally). The toggle key drops to normal and back.
+- **Aim reticle:** the cursor is locked to screen centre, so whatever is centred is what you hover
+  and left-click to interact with. `crosshair = true` keeps that centre cursor visible (it turns into
+  BG3's hand over interactables); `false` hides it. Your own centred character is excluded from cursor
+  selection, so you never accidentally click/move-to yourself. (Targeting an object *directly behind*
+  your own body isn't possible — aim slightly off it; BG3's cursor pick keeps only the closest hit and
+  there is no stable engine lever to see past yourself. See `tools/re_notes.md`.)
+- Alt-tabbing away releases the locked cursor automatically; it re-locks when the game regains focus.
 - Party swap moves the model-hide (first-person) to the new character automatically.
 - Opening the **ESC/pause menu** (or any modal UI), and combat/dialog, release the cursor and fall
   back to BG3's normal camera; returning to free-roam re-engages your mode.
@@ -164,7 +171,7 @@ The min-zoom and pitch fields were found the same way (lldb watchpoints and live
 pokes into the same config object). All three tweaks are just values in that one struct, so
 the mod is a small, self-validating set of guarded writes.
 
-**First-person** goes beyond config writes — it installs four small inline function hooks (an
+**First-person** goes beyond config writes — it installs five small inline function hooks (an
 arm64 detour ported from the BG3HueSync injector):
 
 - `ecl::CameraSystem::OnInputEvent` — suppresses the right stick's zoom action (so the vertical axis
@@ -180,6 +187,8 @@ arm64 detour ported from the BG3HueSync injector):
   until the config object validates.
 - `gui::ViewModelProvider::SetIsGameMenuOpen` — captures the ESC/pause-menu open flag so mouse-look
   releases the cursor while a menu is up.
+- `ecl::GameInput::ChangeHoveredItemChar` — the cursor-hover setter; excludes the centred controlled
+  character so you don't accidentally select/click yourself.
 
 WASD movement reuses BG3's own direct-movement path (the one the controller left stick uses): its
 task is gated to controller mode by a single `cbz` on the input-device global, so the mod NOPs that

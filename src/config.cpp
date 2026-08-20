@@ -6,7 +6,7 @@
 #include <sys/stat.h>
 
 Config config_defaults() {
-    return Config{ /*controller_mode*/CAM_THIRD_PERSON, /*kbm_mode*/CAM_THIRD_PERSON,
+    return Config{ /*controller_mode*/CAM_THIRD_PERSON, /*kbm_mode*/CAM_THIRD_PERSON, /*crosshair*/true,
                    /*nrm_max_zoom*/0.0f, /*nrm_min_zoom*/0.0f, /*nrm_flatten*/false, /*nrm_pitch*/20.0f,
                    /*tp_min_zoom*/1.0f, /*tp_max_zoom*/3.5f, /*tp_pitch_speed*/1.0f,
                    /*tp_yaw_speed*/1.0f, /*tp_invert_pitch*/false, /*tp_eye_height*/0.0f,
@@ -72,6 +72,7 @@ void config_parse_string(const char* text, Config& cfg) {
             if (*k && *v) {
                 if      (!strcmp(k, "controller_mode")) parse_mode(v, cfg.controller_mode);
                 else if (!strcmp(k, "kbm_mode"))        parse_mode(v, cfg.kbm_mode);
+                else if (!strcmp(k, "crosshair"))       parse_bool(v, cfg.crosshair);
                 else if (!strcmp(k, "nrm_max_zoom"))    parse_float_any(v, cfg.nrm_max_zoom);
                 else if (!strcmp(k, "nrm_min_zoom"))    parse_float_any(v, cfg.nrm_min_zoom);
                 else if (!strcmp(k, "nrm_flatten"))     parse_bool(v, cfg.nrm_flatten);
@@ -145,6 +146,11 @@ Config load_config() {
                 "# Combat, dialog and menus always fall back to BG3's normal cameras automatically.\n"
                 "controller_mode = \"third_person\"\n"
                 "kbm_mode        = \"third_person\"\n"
+                "\n"
+                "# In third/first-person on mouse/keyboard the cursor locks to screen centre (aim\n"
+                "# reticle): what's centred is what you hover/target; left-click interacts. crosshair\n"
+                "# keeps that centre cursor visible (BG3's hand appears over interactables); false hides it.\n"
+                "crosshair = true\n"
                 "\n"
                 "# --- normal-mode tweaks: classic zoom/pitch for BG3's usual camera. Apply only in\n"
                 "#     'normal' mode. 0 / false = leave that aspect at untouched vanilla. ---\n"

@@ -13,6 +13,11 @@ struct Config {
     int controller_mode;    // CamMode; default CAM_THIRD_PERSON
     int kbm_mode;           // CamMode; default CAM_THIRD_PERSON
 
+    // In third/first-person on mouse/keyboard the cursor is locked to screen centre (aim reticle):
+    // whatever's centred is what you hover/target, left-click interacts. crosshair keeps that centre
+    // cursor visible (turns into BG3's hand over interactables); false hides it for a clean view.
+    bool crosshair;         // default true
+
     // normal (BG3's usual camera + click-to-move). Optional classic tweaks; 0 / false = untouched.
     float nrm_max_zoom;     // max zoom-out distance (0 = vanilla ~12/15/19); e.g. 30 to see more
     float nrm_min_zoom;     // min zoom-in distance (0 = vanilla 3.5); lower = closer
