@@ -1,14 +1,7 @@
 # BG3MacCameraTweaks — TODO
 
 
-
-klicken wir auf irgendeine position in der welt, läuft der character automatisch dorthin - das ist vanilla so. wir könnten das per config-option in fps und tps deaktivieren. 
-
-cursor-selektion manchmal noch "weird" in egoperspektive?
-
 gibt es noch aspekte, die wir konfigurierbar machen sollten?
-
-crosshair
 
 ## Camera full-parity — bring "Native Camera Tweaks" to macOS (NEXT)
 Extend the config-patcher / hooks to match the most-downloaded camera mod. Each is a small RE

@@ -867,12 +867,22 @@ static void set_mouse_capture(bool on) {
 // cursor with a drawn crosshair. BG3 re-sets its cursor every frame, so we swizzle -[NSCursor set]
 // and substitute our cursor whenever the override is active; otherwise BG3's cursor passes through.
 static NSCursor* g_crosshair_cursor = nil;
+static NSCursor* g_bg3_last_cursor = nil;   // last cursor BG3 set while we weren't overriding
 static IMP g_oc_set_orig = nullptr;
 static void my_cursor_set(id self, SEL cmd) {
     if (g_mouse_capture_want && g_crosshair && g_crosshair_cursor)
         ((void(*)(id, SEL))g_oc_set_orig)(g_crosshair_cursor, cmd);   // force our crosshair
-    else
+    else {
+        g_bg3_last_cursor = (NSCursor*)self;                          // remember BG3's real cursor
         ((void(*)(id, SEL))g_oc_set_orig)(self, cmd);                 // let BG3's cursor through
+    }
+}
+// Force the correct cursor immediately on a world<->menu transition, instead of waiting for BG3's
+// next set (which only fires on hover-change / click). Call on the main thread.
+static void refresh_cursor_now() {
+    bool xhair = g_mouse_capture_want && g_crosshair && g_crosshair_cursor;
+    NSCursor* c = xhair ? g_crosshair_cursor : (g_bg3_last_cursor ? g_bg3_last_cursor : [NSCursor arrowCursor]);
+    dispatch_async(dispatch_get_main_queue(), ^{ [c set]; });
 }
 static NSCursor* make_crosshair_cursor() {
     CGFloat s = 30, c = s / 2, gap = 4, len = 8;
@@ -1089,6 +1099,11 @@ extern "C" void on_camera_update(void* x0, void* x1, void* x2) {
     // Cursor capture follows the mouse-look state (set_mouse_capture is idempotent).
     g_mouse_capture_want = kbmCapture;
     set_mouse_capture(kbmCapture);
+    // On the crosshair<->BG3-cursor transition, force the cursor image to update immediately (BG3
+    // otherwise only re-sets it on the next hover-change/click, so the swap looked delayed).
+    { static bool xhairPrev = false;
+      bool xhairNow = kbmCapture && g_crosshair;
+      if (xhairNow != xhairPrev) { xhairPrev = xhairNow; refresh_cursor_now(); } }
     // Seed the pitch from the live angle on the rising edge of either look, so the view doesn't jump.
     static bool anyLookPrev = false;
     bool anyLook = look || kbmLook;
