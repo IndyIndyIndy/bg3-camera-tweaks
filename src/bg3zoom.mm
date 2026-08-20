@@ -300,8 +300,12 @@ static volatile float g_tp_speed = 1.0f, g_tp_yaw_speed = 1.0f; static volatile 
 static volatile float g_tp_view_dist = 3.5f;    // third-person camera distance (≈ tp_max_zoom); pick-ray offset uses it
 static volatile float g_expl_min = 3.5f, g_expl_max = 30.0f;  // last applied exploration min/max zoom
 static volatile int   g_zoom_pulse = 0;         // frames left of the "zoom out on returning to normal" pulse
-static const float    kNormalReturnZoom = 15.0f;  // distance to snap out to when cycling back to normal
+static volatile float g_nrm_return_zoom = 15.0f;  // distance to snap out to when cycling back to normal (0 = off)
 static volatile bool  g_fp_hide_model = true;   // cfg.fp_hide_model (live-toggleable)
+// Look pitch clamp per mode (degrees; negative = up), and the active pair set per frame.
+static volatile float g_fp_pitch_min = -60.0f, g_fp_pitch_max = 75.0f;
+static volatile float g_tp_pitch_min = -60.0f, g_tp_pitch_max = 75.0f;
+static volatile float g_pitch_min = -60.0f, g_pitch_max = 75.0f;
 // Active look sensitivity for the current mode (set per frame from the mode above).
 static volatile float g_look_speed = 1.0f, g_look_yaw = 1.0f; static volatile bool g_look_invert = false;
 static volatile bool  g_fp_seed       = false;  // seed g_fp_pitch from the live angle on next drive
@@ -335,8 +339,6 @@ extern "C" uint8_t* g_moveto_gateway = nullptr;
 static volatile bool g_fp_click_move = false, g_tp_click_move = false;  // from cfg
 static volatile bool g_block_click_move = false;   // set per frame: in fp/tp with click-move disabled
 
-static const float kFpPitchMin  = -60.0f;  // look up, well above the horizon (negative = upward)
-static const float kFpPitchMax  = 75.0f;   // steep / top-down (look down)
 
 // True when a controller is the active input device (BG3 flips this live when you use the mouse).
 static bool controller_active(intptr_t slide) {
@@ -359,6 +361,8 @@ static void cycle_advance(bool controllerMode) {
     if (controllerMode) g_mode_idx_controller = (g_mode_idx_controller + 1) % cnt;
     else                g_mode_idx_kbm        = (g_mode_idx_kbm + 1) % cnt;
 }
+
+static void update_crosshair_from_cfg(const Config& cfg);   // defined with the crosshair code below
 
 bool apply_value_tweaks(const Config& cfg) {
     ImageInfo bg3 = find_main_executable();
@@ -424,6 +428,13 @@ bool apply_value_tweaks(const Config& cfg) {
     g_tp_speed     = fminf(30.0f, fmaxf(0.05f, cfg.tp_pitch_speed));
     g_tp_yaw_speed = fminf(10.0f, fmaxf(0.05f, cfg.tp_yaw_speed));
     g_tp_invert    = cfg.tp_invert_pitch;
+    g_nrm_return_zoom = cfg.nrm_return_zoom;
+    // Pitch clamps (clamp to sane bounds; ensure min < max).
+    g_fp_pitch_min = fmaxf(-89.0f, fminf(89.0f, cfg.fp_pitch_min));
+    g_fp_pitch_max = fmaxf(g_fp_pitch_min + 1.0f, fminf(89.0f, cfg.fp_pitch_max));
+    g_tp_pitch_min = fmaxf(-89.0f, fminf(89.0f, cfg.tp_pitch_min));
+    g_tp_pitch_max = fmaxf(g_tp_pitch_min + 1.0f, fminf(89.0f, cfg.tp_pitch_max));
+    update_crosshair_from_cfg(cfg);   // rebuild the reticle if its look changed
 
     int mode = effective_mode(controller_active(bg3.slide));
 
@@ -860,7 +871,7 @@ static void drive_pitch_tick(void* gcb, intptr_t slide) {
     if (g_fp_seed) {  // just engaged: start from the live vertical angle so the view doesn't jump
         float vert = 0;
         if (safe_read((uintptr_t)gcb + kGcbVertOff, &vert, 4))
-            g_fp_pitch = fminf(kFpPitchMax, fmaxf(kFpPitchMin, vert));
+            g_fp_pitch = fminf(g_pitch_max, fmaxf(g_pitch_min, vert));
         g_fp_seed = false;
     }
     *(float*)((uintptr_t)gcb + kGcbVertOff) = g_fp_pitch;              // set vertical angle
@@ -887,12 +898,12 @@ static void drive_mouselook(void* gcb, intptr_t slide) {
     if (g_fp_seed) {
         float vert = 0;
         if (safe_read((uintptr_t)gcb + kGcbVertOff, &vert, 4))
-            g_fp_pitch = fminf(kFpPitchMax, fmaxf(kFpPitchMin, vert));
+            g_fp_pitch = fminf(g_pitch_max, fmaxf(g_pitch_min, vert));
         g_fp_seed = false;
     }
     yaw += (float)dx * g_look_yaw * kMouseYawScale;                    // mouse right → turn right
     float pdir = g_look_invert ? -1.0f : 1.0f;                         // mouse up → look up
-    g_fp_pitch = fminf(kFpPitchMax, fmaxf(kFpPitchMin,
+    g_fp_pitch = fminf(g_pitch_max, fmaxf(g_pitch_min,
                        g_fp_pitch + (float)dy * pdir * g_look_speed * kMousePitchScale));
     *(float*)((uintptr_t)gcb + kGcbVertOff) = g_fp_pitch;
     ((SetRotation_fn)(kSetRotationFn + (uintptr_t)slide))(gcb, yaw, false, false);
@@ -942,8 +953,12 @@ static void refresh_cursor_now() {
     NSCursor* c = xhair ? g_crosshair_cursor : (g_bg3_last_cursor ? g_bg3_last_cursor : [NSCursor arrowCursor]);
     dispatch_async(dispatch_get_main_queue(), ^{ [c set]; });
 }
+// Crosshair appearance (from config; rebuilt live when changed via update_crosshair_from_cfg).
+static volatile float g_xh_gap = 4, g_xh_len = 8, g_xh_thick = 2, g_xh_r = 1, g_xh_g = 1, g_xh_b = 1;
+static volatile bool  g_xh_dot = true;
 static NSCursor* make_crosshair_cursor() {
-    CGFloat s = 30, c = s / 2, gap = 4, len = 8;
+    CGFloat gap = fmaxf(0, g_xh_gap), len = fmaxf(1, g_xh_len), th = fmaxf(1, g_xh_thick);
+    CGFloat pad = th + 2, s = 2 * (gap + len + pad), c = s / 2;
     NSImage* img = [[NSImage alloc] initWithSize:NSMakeSize(s, s)];
     [img lockFocus];
     NSBezierPath* p = [NSBezierPath bezierPath];
@@ -951,12 +966,25 @@ static NSCursor* make_crosshair_cursor() {
     [p moveToPoint:NSMakePoint(c, c + gap)]; [p lineToPoint:NSMakePoint(c, c + gap + len)];
     [p moveToPoint:NSMakePoint(c - gap, c)]; [p lineToPoint:NSMakePoint(c - gap - len, c)];
     [p moveToPoint:NSMakePoint(c + gap, c)]; [p lineToPoint:NSMakePoint(c + gap + len, c)];
-    [[NSColor colorWithWhite:0.0 alpha:0.55] set]; [p setLineWidth:4.0]; [p stroke];  // dark halo
-    [[NSColor colorWithWhite:1.0 alpha:0.95] set]; [p setLineWidth:2.0]; [p stroke];  // white lines
-    NSBezierPath* dot = [NSBezierPath bezierPathWithOvalInRect:NSMakeRect(c - 1.0, c - 1.0, 2.0, 2.0)];
-    [[NSColor whiteColor] set]; [dot fill];
+    [[NSColor colorWithWhite:0.0 alpha:0.55] set]; [p setLineWidth:th + 2.0]; [p stroke];  // dark halo
+    [[NSColor colorWithRed:g_xh_r green:g_xh_g blue:g_xh_b alpha:0.95] set]; [p setLineWidth:th]; [p stroke];
+    if (g_xh_dot) {
+        NSBezierPath* dot = [NSBezierPath bezierPathWithOvalInRect:NSMakeRect(c - th / 2, c - th / 2, th, th)];
+        [[NSColor colorWithRed:g_xh_r green:g_xh_g blue:g_xh_b alpha:1.0] set]; [dot fill];
+    }
     [img unlockFocus];
     return [[NSCursor alloc] initWithImage:img hotSpot:NSMakePoint(c, c)];
+}
+// Rebuild the crosshair cursor if any appearance value changed (called live from the patcher).
+static void update_crosshair_from_cfg(const Config& cfg) {
+    static bool init = false;
+    if (init && cfg.crosshair_gap == g_xh_gap && cfg.crosshair_length == g_xh_len &&
+        cfg.crosshair_thickness == g_xh_thick && cfg.crosshair_dot == g_xh_dot &&
+        cfg.crosshair_r == g_xh_r && cfg.crosshair_g == g_xh_g && cfg.crosshair_b == g_xh_b) return;
+    init = true;
+    g_xh_gap = cfg.crosshair_gap; g_xh_len = cfg.crosshair_length; g_xh_thick = cfg.crosshair_thickness;
+    g_xh_dot = cfg.crosshair_dot; g_xh_r = cfg.crosshair_r; g_xh_g = cfg.crosshair_g; g_xh_b = cfg.crosshair_b;
+    dispatch_async(dispatch_get_main_queue(), ^{ g_crosshair_cursor = make_crosshair_cursor(); });
 }
 static void crosshair_setup_once() {
     if (g_crosshair_cursor) return;
@@ -1122,8 +1150,8 @@ extern "C" void on_camera_update(void* x0, void* x1, void* x2) {
     uint64_t curHandle = active ? controlled_char_handle(g_slide) : 0;
     if (curHandle && curHandle != g_controlled_handle) { g_controlled_handle = curHandle; g_in_dialog = false; }
     // Pick the active look sensitivity for this mode (first_person vs third_person share the machinery).
-    if (mode == CAM_FIRST_PERSON) { g_look_speed = g_fp_speed; g_look_yaw = g_fp_yaw_speed; g_look_invert = g_fp_invert; }
-    else                          { g_look_speed = g_tp_speed; g_look_yaw = g_tp_yaw_speed; g_look_invert = g_tp_invert; }
+    if (mode == CAM_FIRST_PERSON) { g_look_speed = g_fp_speed; g_look_yaw = g_fp_yaw_speed; g_look_invert = g_fp_invert; g_pitch_min = g_fp_pitch_min; g_pitch_max = g_fp_pitch_max; }
+    else                          { g_look_speed = g_tp_speed; g_look_yaw = g_tp_yaw_speed; g_look_invert = g_tp_invert; g_pitch_min = g_tp_pitch_min; g_pitch_max = g_tp_pitch_max; }
     // Engage (look + WASD) only in a non-vanilla mode, in free-roam, and not in a menu. Combat/dialog
     // keep BG3's vanilla cameras. Look = controller stick; kbmLook = captured mouse look.
     if (!active) g_tactical_on = false;          // tactical-cam tracking only meaningful in our modes
@@ -1132,7 +1160,7 @@ extern "C" void on_camera_update(void* x0, void* x1, void* x2) {
     // an actual mode transition (not on load), and only if a wider view fits within the max.
     {
         static int prevModeZ = -1;
-        if (mode == CAM_NORMAL && prevModeZ != CAM_NORMAL && prevModeZ != -1) g_zoom_pulse = 45;
+        if (mode == CAM_NORMAL && prevModeZ != CAM_NORMAL && prevModeZ != -1 && g_nrm_return_zoom > 0.0f) g_zoom_pulse = 45;
         if (mode != CAM_NORMAL) g_zoom_pulse = 0;   // cancel a pending pulse if we left normal
         prevModeZ = mode;
         if (mode == CAM_NORMAL && g_zoom_pulse > 0 && g_config_root) {
@@ -1143,7 +1171,7 @@ extern "C" void on_camera_update(void* x0, void* x1, void* x2) {
             // large min would make min>max → invalid clamp → black screen.
             if (safe_read(sub + kMaxZoomOff, &curMax, 4) && curMax >= 8.0f) {
                 g_zoom_pulse--;
-                float target = fminf(kNormalReturnZoom, curMax - 0.1f);   // keep strictly below max
+                float target = fminf(g_nrm_return_zoom, curMax - 0.1f);   // keep strictly below max
                 float v = (g_zoom_pulse > 0) ? target : g_expl_min;
                 if (v > 0.0f && v < curMax) *(volatile float*)(sub + kMinZoomOff) = v;
             }
@@ -1251,7 +1279,7 @@ static void run_pitch_loop() {
             // Accumulate the desired pitch only while controller stick-look is actually engaged.
             if (g_fp_look && fabsf(y) > kDeadzone) {
                 float dir = g_look_invert ? +1.0f : -1.0f;  // stick up (y>0) => look up
-                g_fp_pitch = fminf(kFpPitchMax, fmaxf(kFpPitchMin,
+                g_fp_pitch = fminf(g_pitch_max, fmaxf(g_pitch_min,
                                    g_fp_pitch + dir * y * g_look_speed * kRate));
             }
             [NSThread sleepForTimeInterval:1.0 / 60.0];

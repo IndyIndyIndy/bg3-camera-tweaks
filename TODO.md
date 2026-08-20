@@ -1,6 +1,6 @@
 # BG3MacCameraTweaks — TODO
 
-gibt es noch aspekte, die wir konfigurierbar machen sollten?
+schau /Users/christianessl/Library/Application Support/BG3Mods/BG3MacCameraTweaks/config.toml an - das, was da grad drin steht alles, sollten defaults werden, die bei der ersten installation des mods in die config geschrieben werden.
 
 cleanup
 

@@ -9,13 +9,18 @@ Config config_defaults() {
     return Config{ /*controller_default_mode*/CAM_FIRST_PERSON, /*kbm_default_mode*/CAM_FIRST_PERSON,
                    /*switchable_modes*/{CAM_NORMAL, CAM_THIRD_PERSON, CAM_FIRST_PERSON}, /*switchable_count*/3,
                    /*kbm_toggle_key*/50, /*crosshair*/true,
+                   /*crosshair_gap*/4.0f, /*crosshair_length*/8.0f, /*crosshair_thickness*/2.0f,
+                   /*crosshair_dot*/true, /*crosshair_r,g,b*/1.0f, 1.0f, 1.0f,
                    /*nrm_max_zoom*/30.0f, /*nrm_min_zoom*/0.5f, /*nrm_flatten*/false, /*nrm_pitch*/20.0f,
+                   /*nrm_return_zoom*/15.0f,
                    /*tp_min_zoom*/1.0f, /*tp_max_zoom*/3.5f, /*tp_pitch_speed*/1.0f,
                    /*tp_yaw_speed*/1.0f, /*tp_invert_pitch*/false, /*tp_eye_height*/0.0f,
                    /*tp_side_offset*/0.0f, /*tp_click_move*/false,
+                   /*tp_pitch_min*/-60.0f, /*tp_pitch_max*/75.0f,
                    /*fp_min_zoom*/0.01f, /*fp_max_zoom*/0.01f, /*fp_pitch_speed*/2.0f,
                    /*fp_yaw_speed*/1.5f, /*fp_invert_pitch*/false, /*fp_hide_model*/true,
-                   /*fp_eye_height*/0.07f, /*fp_click_move*/false };
+                   /*fp_eye_height*/0.07f, /*fp_click_move*/false,
+                   /*fp_pitch_min*/-60.0f, /*fp_pitch_max*/75.0f };
 }
 
 static void trim(char*& s, char*& end) {
@@ -88,6 +93,21 @@ static void parse_key(const char* v, int& out) {
     if (end != v && n >= 0 && n < 256) out = (int)n;
 }
 
+// Parse a colour name or #RRGGBB into RGB 0..1. Leaves outputs unchanged if unrecognised.
+static void parse_color(const char* v, float& r, float& g, float& b) {
+    struct { const char* name; float r, g, b; } tbl[] = {
+        {"white",1,1,1},{"black",0,0,0},{"red",1,0.15f,0.15f},{"green",0.2f,1,0.2f},
+        {"blue",0.3f,0.5f,1},{"yellow",1,1,0.2f},{"cyan",0.2f,1,1},{"magenta",1,0.2f,1},
+        {"orange",1,0.6f,0.1f},{"gray",0.6f,0.6f,0.6f},{"grey",0.6f,0.6f,0.6f},
+    };
+    for (auto& e : tbl) if (!strcasecmp(v, e.name)) { r = e.r; g = e.g; b = e.b; return; }
+    const char* h = (v[0] == '#') ? v + 1 : v;
+    if (strlen(h) == 6) {
+        char* end = nullptr; long n = strtol(h, &end, 16);
+        if (end && *end == 0) { r = ((n >> 16) & 0xFF) / 255.0f; g = ((n >> 8) & 0xFF) / 255.0f; b = (n & 0xFF) / 255.0f; }
+    }
+}
+
 void config_parse_string(const char* text, Config& cfg) {
     if (!text) return;
     const char* p = text;
@@ -113,10 +133,16 @@ void config_parse_string(const char* text, Config& cfg) {
                 else if (!strcmp(k, "switchable_modes")) parse_switchable(v, cfg.switchable_modes, cfg.switchable_count);
                 else if (!strcmp(k, "kbm_toggle_key"))  parse_key(v, cfg.kbm_toggle_key);
                 else if (!strcmp(k, "crosshair"))       parse_bool(v, cfg.crosshair);
+                else if (!strcmp(k, "crosshair_gap"))       parse_float_any(v, cfg.crosshair_gap);
+                else if (!strcmp(k, "crosshair_length"))    parse_float_any(v, cfg.crosshair_length);
+                else if (!strcmp(k, "crosshair_thickness")) parse_float_any(v, cfg.crosshair_thickness);
+                else if (!strcmp(k, "crosshair_dot"))       parse_bool(v, cfg.crosshair_dot);
+                else if (!strcmp(k, "crosshair_color"))     parse_color(v, cfg.crosshair_r, cfg.crosshair_g, cfg.crosshair_b);
                 else if (!strcmp(k, "nrm_max_zoom"))    parse_float_any(v, cfg.nrm_max_zoom);
                 else if (!strcmp(k, "nrm_min_zoom"))    parse_float_any(v, cfg.nrm_min_zoom);
                 else if (!strcmp(k, "nrm_flatten"))     parse_bool(v, cfg.nrm_flatten);
                 else if (!strcmp(k, "nrm_pitch"))       parse_float(v, cfg.nrm_pitch);
+                else if (!strcmp(k, "nrm_return_zoom")) parse_float_any(v, cfg.nrm_return_zoom);
                 else if (!strcmp(k, "tp_min_zoom"))     parse_float(v, cfg.tp_min_zoom);
                 else if (!strcmp(k, "tp_max_zoom"))     parse_float(v, cfg.tp_max_zoom);
                 else if (!strcmp(k, "tp_pitch_speed"))  parse_float(v, cfg.tp_pitch_speed);
@@ -125,6 +151,8 @@ void config_parse_string(const char* text, Config& cfg) {
                 else if (!strcmp(k, "tp_eye_height"))   parse_float_any(v, cfg.tp_eye_height);
                 else if (!strcmp(k, "tp_side_offset"))  parse_float_any(v, cfg.tp_side_offset);
                 else if (!strcmp(k, "tp_click_move"))   parse_bool(v, cfg.tp_click_move);
+                else if (!strcmp(k, "tp_pitch_min"))    parse_float_any(v, cfg.tp_pitch_min);
+                else if (!strcmp(k, "tp_pitch_max"))    parse_float_any(v, cfg.tp_pitch_max);
                 else if (!strcmp(k, "fp_min_zoom"))     parse_float(v, cfg.fp_min_zoom);
                 else if (!strcmp(k, "fp_max_zoom"))     parse_float(v, cfg.fp_max_zoom);
                 else if (!strcmp(k, "fp_pitch_speed"))  parse_float(v, cfg.fp_pitch_speed);
@@ -133,6 +161,8 @@ void config_parse_string(const char* text, Config& cfg) {
                 else if (!strcmp(k, "fp_hide_model"))   parse_bool(v, cfg.fp_hide_model);
                 else if (!strcmp(k, "fp_eye_height"))   parse_float_any(v, cfg.fp_eye_height);
                 else if (!strcmp(k, "fp_click_move"))   parse_bool(v, cfg.fp_click_move);
+                else if (!strcmp(k, "fp_pitch_min"))    parse_float_any(v, cfg.fp_pitch_min);
+                else if (!strcmp(k, "fp_pitch_max"))    parse_float_any(v, cfg.fp_pitch_max);
             }
         }
         if (!nl) break;
@@ -237,6 +267,12 @@ Config load_config() {
                 "#   true   keep that centre cursor visible (turns into BG3's hand over usable things)\n"
                 "#   false  hide it for a completely clean view\n"
                 "crosshair = true\n"
+                "# Crosshair look (only when crosshair = true), all in pixels:\n"
+                "crosshair_gap       = 4      # empty gap in the middle\n"
+                "crosshair_length    = 8      # length of each arm\n"
+                "crosshair_thickness = 2      # line thickness\n"
+                "crosshair_dot       = true   # small dot in the centre\n"
+                "crosshair_color     = white  # white/green/red/yellow/cyan/magenta/orange/gray or #RRGGBB\n"
                 "\n"
                 "\n"
                 "# ============================================================================\n"
@@ -262,6 +298,10 @@ Config load_config() {
                 "# Smaller = flatter / more horizon, larger = steeper. Vanilla is around 40.\n"
                 "nrm_pitch = 20.0\n"
                 "\n"
+                "# When you cycle back to normal mode, the camera zooms out to this distance as a\n"
+                "# top-down cue. 0 = don't (leave the distance as-is).\n"
+                "nrm_return_zoom = 15.0\n"
+                "\n"
                 "\n"
                 "# ============================================================================\n"
                 "#  THIRD-PERSON MODE\n"
@@ -276,6 +316,8 @@ Config load_config() {
                 "tp_eye_height   = 0.0    # nudge the look point up (+) or down (-), in world units\n"
                 "tp_side_offset  = 0.0    # over-the-shoulder: shift camera sideways so you're off-centre (+/-)\n"
                 "tp_click_move   = false  # true = keep BG3 click-to-move; false = disable it (you move with WASD)\n"
+                "tp_pitch_min    = -60    # look-UP limit in degrees (more negative = look further up)\n"
+                "tp_pitch_max    = 75     # look-DOWN limit in degrees (larger = look further down)\n"
                 "\n"
                 "\n"
                 "# ============================================================================\n"
@@ -290,7 +332,9 @@ Config load_config() {
                 "fp_invert_pitch = false  # true = push up to look down (inverted vertical look)\n"
                 "fp_hide_model   = true   # hide your own character model so it doesn't fill the view\n"
                 "fp_eye_height   = 0.07   # raise (+) or lower (-) the eye height, in world units\n"
-                "fp_click_move   = false  # true = keep BG3 click-to-move; false = disable it (you move with WASD)\n",
+                "fp_click_move   = false  # true = keep BG3 click-to-move; false = disable it (you move with WASD)\n"
+                "fp_pitch_min    = -60    # look-UP limit in degrees (more negative = look further up)\n"
+                "fp_pitch_max    = 75     # look-DOWN limit in degrees (larger = look further down)\n",
                 w);
             fclose(w);
         }

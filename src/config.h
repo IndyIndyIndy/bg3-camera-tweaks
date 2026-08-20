@@ -21,12 +21,20 @@ struct Config {
     // whatever's centred is what you hover/target, left-click interacts. crosshair keeps that centre
     // cursor visible (turns into BG3's hand over interactables); false hides it for a clean view.
     bool crosshair;         // default true
+    // Crosshair appearance (when crosshair = true). Colour accepts a name (white/green/red/yellow/
+    // cyan/magenta/black) or #RRGGBB; stored as RGB 0..1.
+    float crosshair_gap;        // half-size of the centre gap (px); default 4
+    float crosshair_length;     // arm length (px); default 8
+    float crosshair_thickness;  // line thickness (px); default 2
+    bool  crosshair_dot;        // draw a centre dot; default true
+    float crosshair_r, crosshair_g, crosshair_b;  // colour; default white (1,1,1)
 
     // normal (BG3's usual camera + click-to-move). Optional classic tweaks; 0 / false = untouched.
     float nrm_max_zoom;     // max zoom-out distance (0 = vanilla ~12/15/19); e.g. 30 to see more
     float nrm_min_zoom;     // min zoom-in distance (0 = vanilla 3.5); lower = closer
     bool  nrm_flatten;      // fix a flatter camera angle
     float nrm_pitch;        // that angle in degrees (smaller = flatter); only if nrm_flatten
+    float nrm_return_zoom;  // zoom-out distance cued when cycling back to normal (0 = disable); default 15
 
     // third_person (over-the-shoulder): look + WASD, model stays visible, camera pulled back.
     float tp_min_zoom;      // min camera distance; default 1.0
@@ -37,6 +45,8 @@ struct Config {
     float tp_eye_height;    // additive eye/camera-target height (world units); default 0.0
     float tp_side_offset;   // over-the-shoulder lateral camera offset (world units, +/-); default 0.0
     bool  tp_click_move;    // allow BG3 click-to-move in third_person; default false (disabled)
+    float tp_pitch_min;     // look-up limit in degrees (negative = up); default -60
+    float tp_pitch_max;     // look-down limit in degrees (positive = down); default 75
 
     // first_person (ego): look + WASD, own model hidden, camera at eye distance.
     float fp_min_zoom;      // fixed min distance; default 0.1
@@ -47,6 +57,8 @@ struct Config {
     bool  fp_hide_model;    // hide the controlled character's own model; default true
     float fp_eye_height;    // additive eye-height raise (world units); default 0.0
     bool  fp_click_move;    // allow BG3 click-to-move in first_person; default false (disabled)
+    float fp_pitch_min;     // look-up limit in degrees (negative = up); default -60
+    float fp_pitch_max;     // look-down limit in degrees (positive = down); default 75
 };
 
 Config config_defaults();

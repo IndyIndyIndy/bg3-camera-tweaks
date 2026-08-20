@@ -93,6 +93,7 @@ your mode.
 | `nrm_min_zoom` | `0.5`   | Min zoom-in distance (`0` = vanilla 3.5; lower = closer).            |
 | `nrm_flatten`  | `false` | Fix a flatter, more horizontal camera angle.                        |
 | `nrm_pitch`    | `20.0`  | That angle in degrees (smaller = flatter); only if `nrm_flatten`.   |
+| `nrm_return_zoom` | `15.0` | Zoom-out distance cued when you cycle back to normal (`0` = don't). |
 
 **third_person** (`tp_*`) and **first_person** (`fp_*`) share the same look/move controls and tuning:
 
@@ -107,6 +108,8 @@ your mode.
 | `*_eye_height`        | `0.0`      | `0.07`     | Raise the eye/camera-target height (world units).     |
 | `tp_side_offset`      | `0.0`      | —          | (third-person only) shift the camera sideways for an over-the-shoulder view (`+`/`-` picks the shoulder). |
 | `*_click_move`        | `false`    | `false`    | Keep BG3's click-to-move; `false` disables it (you move with WASD). |
+| `*_pitch_min`         | `-60`      | `-60`      | Look-up limit in degrees (more negative = further up).              |
+| `*_pitch_max`         | `75`       | `75`       | Look-down limit in degrees (larger = further down).                 |
 
 ### Third-person / first-person controls
 
@@ -121,7 +124,9 @@ distance, third-person keeps the model and pulls the camera back (`tp_max_zoom`)
   normally). The `kbm_toggle_key` cycles to the next mode.
 - **Aim reticle:** the cursor is locked to screen centre, so whatever is centred is what you hover
   and left-click to interact with. `crosshair = true` draws a crosshair reticle there (replacing BG3's
-  hand/arrow while aiming); `false` hides it. Your own centred character is excluded from cursor
+  hand/arrow while aiming); `false` hides it. Its look is configurable and applied live
+  (`crosshair_gap` / `crosshair_length` / `crosshair_thickness` / `crosshair_dot` / `crosshair_color`
+  — a name or `#RRGGBB`). Your own centred character is excluded from cursor
   selection, so you never accidentally click/move-to yourself — and you can target objects/NPCs
   *directly in front of* your own body: the cursor pick ray is pushed past your character so whatever
   is centred behind you becomes the hit (see `tools/re_notes.md`).
