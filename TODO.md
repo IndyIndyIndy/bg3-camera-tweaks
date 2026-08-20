@@ -1,7 +1,5 @@
 # BG3MacCameraTweaks — TODO
 
-um die einzelnen characters ist ein kreis, der sie markiert als characters - der bewegt sich mit diesen auch immer mit. sobald ich aber auf fps wechsle, bleibt dieser kreis meines gewählten characters an ort und stelle stehen. evtl. sollten wir diesen im fps mode auch unsichtbar stellen.
-
 schau /Users/christianessl/Library/Application Support/BG3Mods/BG3MacCameraTweaks/config.toml an - das, was da grad drin steht alles, sollten defaults werden, die bei der ersten installation des mods in die config geschrieben werden.
 
 cleanup

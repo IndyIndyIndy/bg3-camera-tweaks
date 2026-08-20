@@ -325,7 +325,9 @@ static volatile bool  g_fp_seed       = false;  // seed g_fp_pitch from the live
 // Mouse/keyboard first-person (captured FPS look). Deltas are accumulated by an NSEvent monitor on
 // the main thread and consumed each frame; when engaged we hide+decouple the cursor.
 static volatile double g_mouse_dx = 0.0, g_mouse_dy = 0.0;  // accumulated mouse deltas since last consume
-static volatile bool   g_mouse_capture_want = false;         // NSEvent monitor accumulates only when true
+static volatile bool   g_mouse_capture_want = false;         // NSEvent monitor accumulates only when true (KBM)
+static volatile bool   g_reticle_want       = false;         // show the crosshair reticle (KBM or controller)
+static volatile bool   g_ctrl_ui_open       = false;         // controller radial/panel open (R2 → open, B → close)
 static volatile bool   g_crosshair          = true;          // show the centre-locked cursor as an aim reticle
 static volatile bool   g_app_active          = true;          // false when the game is not the focused app (alt-tabbed)
 static const float kMouseYawScale   = 0.15f;  // degrees per mouse pixel (× fp_yaw_speed)
@@ -368,6 +370,7 @@ static int effective_mode(bool controllerMode) {
 }
 // Advance the given device to the next mode in the cycle (the runtime toggle).
 static void cycle_advance(bool controllerMode) {
+    if (g_tactical_on) return;   // while BG3's tactical camera is up, the mode-switch key does nothing
     int cnt = g_cycle_count;
     if (cnt < 1) return;
     if (controllerMode) g_mode_idx_controller = (g_mode_idx_controller + 1) % cnt;
@@ -955,21 +958,37 @@ static void warp_cursor_center() {
     CGWarpMouseCursorPosition(CGPointMake(CGDisplayPixelsWide(d) * 0.5, CGDisplayPixelsHigh(d) * 0.5));
 }
 
+// SINGLE owner of OS-cursor visibility. CGDisplayShow/HideCursor is a reference COUNT shared with
+// BG3 (which hides the OS cursor in controller mode), so multiple callers with their own bookkeeping
+// drift out of balance across mode/device switches (that left the cursor stuck hidden). This tracks
+// OUR net contribution as a tri-state and always undoes the previous one before applying the next, so
+// our contribution is exactly the current intent no matter how the states interleave:
+//   +1 = force-hide  (KBM clean-view aim, crosshair off)
+//    0 = neutral      (let BG3 decide: KBM gameplay, menus, normal)
+//   -1 = force-show   (controller reticle: reveal the cursor BG3 hides so the crosshair shows)
+static void set_cursor_intent(int want) {
+    static int cur = 0;
+    if (want == cur) return;
+    if      (cur == +1) CGDisplayShowCursor(kCGDirectMainDisplay);  // undo our hide
+    else if (cur == -1) CGDisplayHideCursor(kCGDirectMainDisplay);  // undo our show
+    if      (want == +1) CGDisplayHideCursor(kCGDirectMainDisplay);
+    else if (want == -1) CGDisplayShowCursor(kCGDirectMainDisplay);
+    cur = want;
+}
+
 // Capture: decouple the hardware cursor (so movement only yields look deltas) and lock it to screen
-// centre. Kept visible as an aim reticle unless crosshair is off. Restore on release.
+// centre. Visibility is owned separately by set_cursor_hidden. Restore coupling on release.
 static void set_mouse_capture(bool on) {
     static bool cur = false;
-    static bool hidden = false;
     if (on && !cur) { CGAssociateMouseAndMouseCursorPosition(false); warp_cursor_center(); }
-    if (!on && cur) {
-        if (hidden) { CGDisplayShowCursor(kCGDirectMainDisplay); hidden = false; }
-        CGAssociateMouseAndMouseCursorPosition(true);
-    }
-    if (on) {  // keep the reticle visibility in sync with crosshair (live-toggleable)
-        if (!g_crosshair && !hidden) { CGDisplayHideCursor(kCGDirectMainDisplay); hidden = true; }
-        else if (g_crosshair && hidden) { CGDisplayShowCursor(kCGDirectMainDisplay); hidden = false; }
-    }
+    if (!on && cur) { CGAssociateMouseAndMouseCursorPosition(true); }
     cur = on;
+}
+
+// Controller reticle: no mouse capture, so just keep the OS cursor centred while engaged so the
+// forced crosshair sits at the aim point. Visibility is owned by set_cursor_hidden.
+static void show_controller_reticle_cursor(bool on) {
+    if (on) warp_cursor_center();
 }
 
 // Crosshair reticle: while aiming (captured) with crosshair enabled, replace BG3's own hand/arrow
@@ -979,7 +998,7 @@ static NSCursor* g_crosshair_cursor = nil;
 static NSCursor* g_bg3_last_cursor = nil;   // last cursor BG3 set while we weren't overriding
 static IMP g_oc_set_orig = nullptr;
 static void my_cursor_set(id self, SEL cmd) {
-    if (g_mouse_capture_want && g_crosshair && g_crosshair_cursor)
+    if (g_reticle_want && g_crosshair && g_crosshair_cursor)
         ((void(*)(id, SEL))g_oc_set_orig)(g_crosshair_cursor, cmd);   // force our crosshair
     else {
         g_bg3_last_cursor = (NSCursor*)self;                          // remember BG3's real cursor
@@ -989,7 +1008,7 @@ static void my_cursor_set(id self, SEL cmd) {
 // Force the correct cursor immediately on a world<->menu transition, instead of waiting for BG3's
 // next set (which only fires on hover-change / click). Call on the main thread.
 static void refresh_cursor_now() {
-    bool xhair = g_mouse_capture_want && g_crosshair && g_crosshair_cursor;
+    bool xhair = g_reticle_want && g_crosshair && g_crosshair_cursor;
     NSCursor* c = xhair ? g_crosshair_cursor : (g_bg3_last_cursor ? g_bg3_last_cursor : [NSCursor arrowCursor]);
     dispatch_async(dispatch_get_main_queue(), ^{ [c set]; });
 }
@@ -1067,6 +1086,9 @@ static void fp_release() {
     g_pick_ignore_handle = 0;
     g_open_menu = 0;
     g_block_click_move = false;
+    g_reticle_want = false;
+    g_ctrl_ui_open = false;
+    set_cursor_intent(0);   // relinquish visibility to BG3 while disengaged
     set_mouse_capture(false);
     move_feed(g_config_root, false, 0.0f, 0.0f);
 }
@@ -1229,7 +1251,7 @@ extern "C" void on_camera_update(void* x0, void* x1, void* x2) {
                                      (mode == CAM_THIRD_PERSON && !g_tp_click_move));
     bool look     = engaged && controllerMode;   // controller stick-look
     bool kbmLook  = engaged && !controllerMode;  // mouse/keyboard captured FPS look
-    if (!kbmLook) g_open_menu = 0;               // panel tracking only meaningful during KBM look
+    if (!engaged) g_open_menu = 0;               // panel tracking meaningful while a mode is engaged (either device)
     // An open UI panel (tracked from the menu hotkeys) frees the cursor: no capture/warp/look/WASD.
     bool kbmCapture = kbmLook && g_open_menu == 0;
     g_fp_look = look;                            // gates the controller input hook (zoom/yaw)
@@ -1237,10 +1259,23 @@ extern "C" void on_camera_update(void* x0, void* x1, void* x2) {
     // Cursor capture follows the mouse-look state (set_mouse_capture is idempotent).
     g_mouse_capture_want = kbmCapture;
     set_mouse_capture(kbmCapture);
+    if (!(active && controllerMode)) g_ctrl_ui_open = false;  // clear only on a real device/mode change (not engaged blips)
+    // Show the crosshair reticle in gameplay for BOTH devices (KBM capture OR controller look).
+    // Controller mirrors kbmCapture's gates: hide it when a panel is open (KBM hotkey or R2 radial).
+    g_reticle_want = g_crosshair && (kbmCapture || (engaged && controllerMode && g_open_menu == 0 && !g_ctrl_ui_open));
+    // Drive OS-cursor visibility through the single owner (balanced across device/mode switches):
+    //   KBM aim with crosshair off -> force-hide; controller reticle -> force-show over BG3's hide;
+    //   everything else -> neutral (BG3's own cursor for menus/gameplay).
+    int cursorIntent = (kbmCapture && !g_crosshair)        ? +1
+                     : (g_reticle_want && !kbmCapture)      ? -1
+                                                            :  0;
+    set_cursor_intent(cursorIntent);
+    // Controller has no mouse capture, so centre the OS cursor each frame so the crosshair sits at aim.
+    if (g_reticle_want && !kbmCapture) show_controller_reticle_cursor(true);
     // On the crosshair<->BG3-cursor transition, force the cursor image to update immediately (BG3
     // otherwise only re-sets it on the next hover-change/click, so the swap looked delayed).
     { static bool xhairPrev = false;
-      bool xhairNow = kbmCapture && g_crosshair;
+      bool xhairNow = g_reticle_want;
       if (xhairNow != xhairPrev) { xhairPrev = xhairNow; refresh_cursor_now(); } }
     // Seed the pitch from the live angle on the rising edge of either look, so the view doesn't jump.
     static bool anyLookPrev = false;
@@ -1294,17 +1329,27 @@ static void run_pitch_loop() {
     [NSThread detachNewThreadWithBlock:^{
         const float kRate     = 0.9f;    // degrees per unit stick per tick at speed 1 (~54°/s)
         bool prevR3 = false;             // previous R3 (right-stick click) state, for edge detection
+        bool prevTrig = false, prevB = false;  // R2/L2 (radial open) / B (close) edge detection
         int  tapWindow = 0;              // frames left to land the 2nd tap of a double-tap
         while (true) {
             float y = 0.0f;              // strongest right-stick Y across connected controllers
             bool  r3 = false;            // any controller's R3 pressed
+            bool  trig = false, bBtn = false;  // R2/L2 trigger / B (Circle) button
             for (GCController* c in [GCController controllers]) {
                 GCExtendedGamepad* gp = c.extendedGamepad;
                 if (!gp) continue;
                 float v = gp.rightThumbstick.yAxis.value;
                 if (fabsf(v) > fabsf(y)) y = v;
                 if (gp.rightThumbstickButton && gp.rightThumbstickButton.pressed) r3 = true;
+                if (gp.rightTrigger.pressed || gp.leftTrigger.pressed) trig = true;
+                if (gp.buttonB.pressed) bBtn = true;
             }
+            // Controller UI (R2/L2 radial → panel) has no readable flag: track it from the buttons so
+            // the crosshair hides while a menu is up. R2/L2 TOGGLES the radial (press to open, press
+            // again to close); B (Circle) always closes (e.g. backing out of a panel opened from it).
+            if (trig && !prevTrig) g_ctrl_ui_open = !g_ctrl_ui_open;
+            if (bBtn && !prevB)    g_ctrl_ui_open = false;
+            prevTrig = trig; prevB = bBtn;
 
             // R3 advances the CONTROLLER through the mode cycle: single- or double-tap (config).
             if (r3 && !prevR3) {                     // press edge = one tap
