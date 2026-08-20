@@ -4,6 +4,8 @@ schau /Users/christianessl/Library/Application Support/BG3Mods/BG3MacCameraTweak
 
 cleanup
 
+umfangreichen händischen testplan für alle einzelnen aspekte der mod zusammenstellen
+
 ## Camera full-parity — bring "Native Camera Tweaks" to macOS (NEXT)
 Extend the config-patcher / hooks to match the most-downloaded camera mod. Each is a small RE
 spike (find the field/limit in the camera config object we already map, or hook the relevant

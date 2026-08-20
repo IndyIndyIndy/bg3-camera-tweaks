@@ -59,6 +59,17 @@ struct Config {
     bool  fp_click_move;    // allow BG3 click-to-move in first_person; default false (disabled)
     float fp_pitch_min;     // look-up limit in degrees (negative = up); default -60
     float fp_pitch_max;     // look-down limit in degrees (positive = down); default 75
+
+    // Input fine-tuning + reticle/toggle extras (defaults preserve current behaviour).
+    float mouse_sensitivity;       // extra mouse-only look multiplier; default 1.0
+    float controller_look_speed;   // extra controller pitch-rate multiplier; default 1.0
+    float controller_deadzone;     // controller right-stick deadzone; default 0.15
+    bool  controller_toggle_double;// R3 mode toggle: true = double-tap, false = single tap; default true
+    int   zoom_out_hold;           // frames the normal-return zoom pulse holds; default 45
+    float crosshair_opacity;       // crosshair line/dot opacity 0..1; default 0.95
+    bool  crosshair_outline;       // draw the dark halo behind the crosshair; default true
+    bool  tp_invert_yaw;           // invert horizontal mouse-look in third_person; default false
+    bool  fp_invert_yaw;           // invert horizontal mouse-look in first_person; default false
 };
 
 Config config_defaults();

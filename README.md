@@ -104,6 +104,7 @@ your mode.
 | `*_pitch_speed`       | `1.0`      | `2.0`      | Vertical-look (up/down) sensitivity.                  |
 | `*_yaw_speed`         | `1.0`      | `1.5`      | Horizontal-look (turn) speed.                         |
 | `*_invert_pitch`      | `false`    | `false`    | Invert vertical look.                                 |
+| `*_invert_yaw`        | `false`    | `false`    | Invert horizontal mouse-look.                         |
 | `fp_hide_model`       | —          | `true`     | (first-person only) hide your own character's model.  |
 | `*_eye_height`        | `0.0`      | `0.07`     | Raise the eye/camera-target height (world units).     |
 | `tp_side_offset`      | `0.0`      | —          | (third-person only) shift the camera sideways for an over-the-shoulder view (`+`/`-` picks the shoulder). |
@@ -126,7 +127,8 @@ distance, third-person keeps the model and pulls the camera back (`tp_max_zoom`)
   and left-click to interact with. `crosshair = true` draws a crosshair reticle there (replacing BG3's
   hand/arrow while aiming); `false` hides it. Its look is configurable and applied live
   (`crosshair_gap` / `crosshair_length` / `crosshair_thickness` / `crosshair_dot` / `crosshair_color`
-  — a name or `#RRGGBB`). Your own centred character is excluded from cursor
+  — a name or `#RRGGBB` — plus `crosshair_opacity` and `crosshair_outline`). Your own centred
+  character is excluded from cursor
   selection, so you never accidentally click/move-to yourself — and you can target objects/NPCs
   *directly in front of* your own body: the cursor pick ray is pushed past your character so whatever
   is centred behind you becomes the hit (see `tools/re_notes.md`).
@@ -148,6 +150,11 @@ distance, third-person keeps the model and pulls the camera back (`tp_max_zoom`)
 All `nrm_*` / `tp_*` / `fp_*` tuning values are live-tweakable. `controller_default_mode` /
 `kbm_default_mode` set the startup mode per device; `switchable_modes` defines the ring and R3 /
 `kbm_toggle_key` cycle through it at runtime.
+
+**Input tuning** (extra, on top of the per-mode `*_pitch_speed` / `*_yaw_speed`): `mouse_sensitivity`
+(mouse-only multiplier), `controller_look_speed` (controller vertical multiplier),
+`controller_deadzone`, `controller_toggle` (`double`/`single`-tap R3 to switch mode), and
+`zoom_out_hold` (how long the normal-return zoom-out holds).
 
 ### Tweak it live
 

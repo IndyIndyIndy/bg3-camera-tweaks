@@ -20,7 +20,10 @@ Config config_defaults() {
                    /*fp_min_zoom*/0.01f, /*fp_max_zoom*/0.01f, /*fp_pitch_speed*/2.0f,
                    /*fp_yaw_speed*/1.5f, /*fp_invert_pitch*/false, /*fp_hide_model*/true,
                    /*fp_eye_height*/0.07f, /*fp_click_move*/false,
-                   /*fp_pitch_min*/-60.0f, /*fp_pitch_max*/75.0f };
+                   /*fp_pitch_min*/-60.0f, /*fp_pitch_max*/75.0f,
+                   /*mouse_sensitivity*/1.0f, /*controller_look_speed*/1.0f, /*controller_deadzone*/0.15f,
+                   /*controller_toggle_double*/true, /*zoom_out_hold*/45, /*crosshair_opacity*/0.95f,
+                   /*crosshair_outline*/true, /*tp_invert_yaw*/false, /*fp_invert_yaw*/false };
 }
 
 static void trim(char*& s, char*& end) {
@@ -138,6 +141,13 @@ void config_parse_string(const char* text, Config& cfg) {
                 else if (!strcmp(k, "crosshair_thickness")) parse_float_any(v, cfg.crosshair_thickness);
                 else if (!strcmp(k, "crosshair_dot"))       parse_bool(v, cfg.crosshair_dot);
                 else if (!strcmp(k, "crosshair_color"))     parse_color(v, cfg.crosshair_r, cfg.crosshair_g, cfg.crosshair_b);
+                else if (!strcmp(k, "crosshair_opacity"))   parse_float_any(v, cfg.crosshair_opacity);
+                else if (!strcmp(k, "crosshair_outline"))   parse_bool(v, cfg.crosshair_outline);
+                else if (!strcmp(k, "mouse_sensitivity"))   parse_float(v, cfg.mouse_sensitivity);
+                else if (!strcmp(k, "controller_look_speed")) parse_float(v, cfg.controller_look_speed);
+                else if (!strcmp(k, "controller_deadzone")) parse_float_any(v, cfg.controller_deadzone);
+                else if (!strcmp(k, "controller_toggle"))   cfg.controller_toggle_double = strcasecmp(v, "single") != 0;
+                else if (!strcmp(k, "zoom_out_hold"))       { char* e = nullptr; long n = strtol(v, &e, 10); if (e != v && n >= 1 && n <= 600) cfg.zoom_out_hold = (int)n; }
                 else if (!strcmp(k, "nrm_max_zoom"))    parse_float_any(v, cfg.nrm_max_zoom);
                 else if (!strcmp(k, "nrm_min_zoom"))    parse_float_any(v, cfg.nrm_min_zoom);
                 else if (!strcmp(k, "nrm_flatten"))     parse_bool(v, cfg.nrm_flatten);
@@ -153,6 +163,7 @@ void config_parse_string(const char* text, Config& cfg) {
                 else if (!strcmp(k, "tp_click_move"))   parse_bool(v, cfg.tp_click_move);
                 else if (!strcmp(k, "tp_pitch_min"))    parse_float_any(v, cfg.tp_pitch_min);
                 else if (!strcmp(k, "tp_pitch_max"))    parse_float_any(v, cfg.tp_pitch_max);
+                else if (!strcmp(k, "tp_invert_yaw"))   parse_bool(v, cfg.tp_invert_yaw);
                 else if (!strcmp(k, "fp_min_zoom"))     parse_float(v, cfg.fp_min_zoom);
                 else if (!strcmp(k, "fp_max_zoom"))     parse_float(v, cfg.fp_max_zoom);
                 else if (!strcmp(k, "fp_pitch_speed"))  parse_float(v, cfg.fp_pitch_speed);
@@ -163,6 +174,7 @@ void config_parse_string(const char* text, Config& cfg) {
                 else if (!strcmp(k, "fp_click_move"))   parse_bool(v, cfg.fp_click_move);
                 else if (!strcmp(k, "fp_pitch_min"))    parse_float_any(v, cfg.fp_pitch_min);
                 else if (!strcmp(k, "fp_pitch_max"))    parse_float_any(v, cfg.fp_pitch_max);
+                else if (!strcmp(k, "fp_invert_yaw"))   parse_bool(v, cfg.fp_invert_yaw);
             }
         }
         if (!nl) break;
@@ -273,6 +285,20 @@ Config load_config() {
                 "crosshair_thickness = 2      # line thickness\n"
                 "crosshair_dot       = true   # small dot in the centre\n"
                 "crosshair_color     = white  # white/green/red/yellow/cyan/magenta/orange/gray or #RRGGBB\n"
+                "crosshair_opacity   = 0.95   # 0..1 line/dot opacity\n"
+                "crosshair_outline   = true   # dark halo behind the lines for contrast\n"
+                "\n"
+                "\n"
+                "# ============================================================================\n"
+                "#  INPUT TUNING\n"
+                "# ============================================================================\n"
+                "# Per-mode look sensitivity is *_pitch_speed / *_yaw_speed below. These are extra,\n"
+                "# device-specific fine-tuning knobs on top of that.\n"
+                "mouse_sensitivity     = 1.0    # extra multiplier for mouse look (mouse only)\n"
+                "controller_look_speed = 1.0    # extra multiplier for controller vertical look\n"
+                "controller_deadzone   = 0.15   # ignore right-stick input below this magnitude\n"
+                "controller_toggle     = double # R3 mode switch: 'double' (double-tap) or 'single'\n"
+                "zoom_out_hold         = 45     # frames the normal-return zoom-out holds (see nrm_return_zoom)\n"
                 "\n"
                 "\n"
                 "# ============================================================================\n"
@@ -313,6 +339,7 @@ Config load_config() {
                 "tp_pitch_speed  = 1.0    # how fast looking up/down responds (bigger = faster)\n"
                 "tp_yaw_speed    = 1.0    # how fast turning left/right responds (bigger = faster)\n"
                 "tp_invert_pitch = false  # true = push up to look down (inverted vertical look)\n"
+                "tp_invert_yaw   = false  # true = invert horizontal mouse-look\n"
                 "tp_eye_height   = 0.0    # nudge the look point up (+) or down (-), in world units\n"
                 "tp_side_offset  = 0.0    # over-the-shoulder: shift camera sideways so you're off-centre (+/-)\n"
                 "tp_click_move   = false  # true = keep BG3 click-to-move; false = disable it (you move with WASD)\n"
@@ -330,6 +357,7 @@ Config load_config() {
                 "fp_pitch_speed  = 2.0    # how fast looking up/down responds (bigger = faster)\n"
                 "fp_yaw_speed    = 1.5    # how fast turning left/right responds (bigger = faster)\n"
                 "fp_invert_pitch = false  # true = push up to look down (inverted vertical look)\n"
+                "fp_invert_yaw   = false  # true = invert horizontal mouse-look\n"
                 "fp_hide_model   = true   # hide your own character model so it doesn't fill the view\n"
                 "fp_eye_height   = 0.07   # raise (+) or lower (-) the eye height, in world units\n"
                 "fp_click_move   = false  # true = keep BG3 click-to-move; false = disable it (you move with WASD)\n"
