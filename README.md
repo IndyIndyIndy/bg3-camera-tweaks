@@ -70,8 +70,8 @@ Each device **starts** in its default and you **cycle** through a configurable r
 
 | Option                    | Default                              | What it does                                             |
 |---------------------------|--------------------------------------|----------------------------------------------------------|
-| `controller_default_mode` | `"first_person"`                     | Mode the controller starts in.                           |
-| `kbm_default_mode`        | `"first_person"`                     | Mode mouse/keyboard starts in.                           |
+| `controller_default_mode` | `"normal"`                           | Mode the controller starts in.                           |
+| `kbm_default_mode`        | `"normal"`                           | Mode mouse/keyboard starts in.                           |
 | `switchable_modes`        | `"normal, third_person, first_person"` | Ordered ring the runtime toggle cycles through.        |
 | `kbm_toggle_key`          | `"grave"`                            | Key that cycles the mouse/keyboard mode.                 |
 
@@ -205,7 +205,7 @@ The min-zoom and pitch fields were found the same way (lldb watchpoints and live
 pokes into the same config object). All three tweaks are just values in that one struct, so
 the mod is a small, self-validating set of guarded writes.
 
-**First-person** goes beyond config writes — it installs six small inline function hooks (an
+**First-person** goes beyond config writes — it installs eight small inline function hooks (an
 arm64 detour ported from the BG3HueSync injector):
 
 - `ecl::CameraSystem::OnInputEvent` — suppresses the right stick's zoom action (so the vertical axis
@@ -226,6 +226,12 @@ arm64 detour ported from the BG3HueSync injector):
 - `rf::RenderView::ScreenToWorldPos` — builds the cursor pick ray; when an action mode is engaged the
   ray's near endpoint is advanced past the player so you can target objects centred in front of your
   own (centred) body instead of hitting your own collider.
+- `ecl::CharacterTask_MoveTo::OnInputEvent` — conditionally skips BG3's click-to-move in free-roam
+  first/third-person (when `fp_click_move` / `tp_click_move` is off) so a click on empty ground doesn't
+  walk you there while you're moving with WASD.
+- `ecl::TimelineSystem::OnDialogStateComponentChanged` — reads the dialogue state flag; when the
+  controlled character enters an active dialogue the mod disengages so BG3's conversation camera takes
+  over, and re-engages when it ends.
 
 WASD movement reuses BG3's own direct-movement path (the one the controller left stick uses): its
 task is gated to controller mode by a single `cbz` on the input-device global, so the mod NOPs that

@@ -189,15 +189,13 @@ void config_parse_string(const char* text, Config& cfg) {
     }
 }
 
-void config_apply_env(Config& cfg) { (void)cfg; }
-
 // The parent dirs (~/Library/Application Support) already exist, so one mkdir suffices.
 static void ensure_dir(const char* path) { mkdir(path, 0755); }
 
 Config load_config() {
     Config cfg = config_defaults();
     const char* home = getenv("HOME");
-    if (!home) { config_apply_env(cfg); return cfg; }
+    if (!home) return cfg;
 
     // Centralized under the shared mods home ($BG3MODS_HOME, default the BG3Mods folder in
     // Application Support) so every mod's config lives in one place — via the loader or standalone.
@@ -392,7 +390,6 @@ Config load_config() {
         fclose(f);
         config_parse_string(buf, cfg);
     }
-    config_apply_env(cfg);
 
     // Normalize the cycle: never empty, and always able to reach each device's default mode. Append
     // any default that isn't listed (so a runtime toggle can always return to where it started).

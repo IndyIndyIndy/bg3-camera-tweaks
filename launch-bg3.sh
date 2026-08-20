@@ -9,13 +9,14 @@
 #
 # Usage:
 #   ./launch-bg3.sh                    # settings come from config.toml
-#   BG3_ZOOM_MAX=40 ./launch-bg3.sh    # one-off max-zoom override
 #   BG3_APP="/path/Baldur's Gate 3.app" ./launch-bg3.sh   # non-standard install path
 
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DYLIB="$SCRIPT_DIR/build/bg3cameratweaks.dylib"
+# Product name is BG3MacCameraTweaks; the GitHub repo/release and the release asset keep their
+# historical BG3MacZoom / bg3zoom.dylib names, so don't rename these or downloads break.
 RELEASE_DYLIB_URL="https://github.com/IndyIndyIndy/BG3MacZoom/releases/latest/download/bg3zoom.dylib"
 
 # Locate the BG3 app bundle: explicit override, common paths, then Steam libraries.
@@ -60,12 +61,12 @@ if [[ ! -f "$DYLIB" ]]; then
     if curl -fsSL "$RELEASE_DYLIB_URL" -o "$DYLIB" 2>/dev/null \
         && file "$DYLIB" 2>/dev/null | grep -q 'arm64'; then
         codesign -s - -f "$DYLIB" 2>/dev/null || true
-        echo "Downloaded prebuilt bg3zoom.dylib."
+        echo "Downloaded prebuilt bg3cameratweaks.dylib."
     elif xcode-select -p >/dev/null 2>&1; then
         rm -f "$DYLIB"
-        echo "Building bg3zoom.dylib from source..."
+        echo "Building bg3cameratweaks.dylib from source..."
         xcrun clang++ -arch arm64 -std=c++17 -O2 -Wall -fobjc-arc -dynamiclib \
-            -framework Foundation \
+            -framework Foundation -framework GameController -framework AppKit -framework CoreGraphics \
             -o "$DYLIB" "$SCRIPT_DIR/src/bg3zoom.mm" "$SCRIPT_DIR/src/config.cpp"
         codesign -s - -f "$DYLIB"
     else

@@ -21,7 +21,6 @@
 #include <errno.h>
 #include <unistd.h>
 #include <vector>
-#include <cmath>
 
 namespace bg3zoom {
 
@@ -1175,17 +1174,22 @@ static void mouse_input_setup_once() {
     });
 }
 
-// The controlled character's ls::Visual*, or null if not resolvable yet. Defends against a freed
-// or mid-rebuild PlayerManager during save loads (where the engine calls would fault): the player
-// map (count @ PM+0x134, array @ PM+0x138) and the character's world ref (@ Char+0x30) are all
-// sanity-checked with safe_read before any engine function is called.
-static void* controlled_visual(intptr_t slide) {
+// The controlled ecl::Character*, or null if not resolvable yet. Defends against a freed or
+// mid-rebuild PlayerManager during save loads (where the engine calls would fault): the player map
+// (count @ PM+0x134, array @ PM+0x138) is sanity-checked with safe_read before GetLocalPlayer runs.
+static void* controlled_character(intptr_t slide) {
     void* pm = (void*)g_player_manager;
     if (!pm) return nullptr;
     int32_t count = 0; uintptr_t arr = 0;
     if (!safe_read((uintptr_t)pm + 0x134, &count, 4) || count <= 0 || count > 64) return nullptr;
     if (!safe_read((uintptr_t)pm + 0x138, &arr, 8) || arr < 0x10000) return nullptr;
-    void* ch = ((GetLocalPlayer_fn)(kGetLocalPlayerFn + (uintptr_t)slide))(pm, (short)g_user_id);
+    return ((GetLocalPlayer_fn)(kGetLocalPlayerFn + (uintptr_t)slide))(pm, (short)g_user_id);
+}
+
+// The controlled character's ls::Visual*, or null if not resolvable yet. The character's world ref
+// (@ Char+0x30) is sanity-checked with safe_read before the engine call.
+static void* controlled_visual(intptr_t slide) {
+    void* ch = controlled_character(slide);
     if (!ch) return nullptr;
     uintptr_t chWorld = 0;
     if (!safe_read((uintptr_t)ch + 0x30, &chWorld, 8) || chWorld < 0x10000) return nullptr;
@@ -1194,12 +1198,7 @@ static void* controlled_visual(intptr_t slide) {
 
 // The controlled character's own entity handle (Char+0x28), or 0. Used to exclude it from picking.
 static uint64_t controlled_char_handle(intptr_t slide) {
-    void* pm = (void*)g_player_manager;
-    if (!pm) return 0;
-    int32_t count = 0; uintptr_t arr = 0;
-    if (!safe_read((uintptr_t)pm + 0x134, &count, 4) || count <= 0 || count > 64) return 0;
-    if (!safe_read((uintptr_t)pm + 0x138, &arr, 8) || arr < 0x10000) return 0;
-    void* ch = ((GetLocalPlayer_fn)(kGetLocalPlayerFn + (uintptr_t)slide))(pm, (short)g_user_id);
+    void* ch = controlled_character(slide);
     if (!ch) return 0;
     uint64_t h = 0;
     safe_read((uintptr_t)ch + 0x28, &h, 8);
@@ -1337,12 +1336,11 @@ extern "C" void on_camera_update(void* x0, void* x1, void* x2) {
     if (nrmPitchActive && (nrmDrag || g_nrm_tilted)) { drive_nrm_pitch(gcb, g_slide); if (nrmDrag) warp_cursor_center(); }
     // Hide the model only in first-person; third-person keeps it visible (over-the-shoulder).
     model_hide_tick(engaged && mode == CAM_FIRST_PERSON && g_fp_hide_model, g_slide);
-    // Exclude the controlled character from cursor picking in KBM look (it's centred under the
-    // reticle). Controller uses its own targeting, so only do this for mouse/keyboard.
-    // In mouse/keyboard look, exclude the controlled character from cursor selection so you never
-    // accidentally select/click/move-to your own (centred) character. (The cursor simply reports
-    // "nothing" while centred on yourself; picking the object strictly behind you isn't reachable
-    // through any stable engine lever — see tools/re_notes.md.)
+    // In mouse/keyboard look, exclude the controlled character from cursor selection (it's centred
+    // under the reticle) so you never accidentally select/click/move-to your own character.
+    // Controller uses its own targeting, so only do this for mouse/keyboard. (The cursor simply
+    // reports "nothing" while centred on yourself; picking the object strictly behind you isn't
+    // reachable through any stable engine lever — see tools/re_notes.md.)
     g_pick_ignore_handle = kbmCapture ? g_controlled_handle : 0;
     // Push the cursor pick ray past the player so it hits the object in front. First-person: the
     // camera sits at the player, so ~1.2 m clears the capsule. Third-person: the camera is ~tp view

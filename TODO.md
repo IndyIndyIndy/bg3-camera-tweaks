@@ -1,7 +1,7 @@
 # BG3MacCameraTweaks — TODO
 
-icon für bg3 mod loader
+keyboardmouse mode in fps und tps: wie gehen wir mit containers um? - wenn ein container geöffnet wird, dann den mauscursor steuerbar machen? oder besser: mit wasd-steuerung durch die items navigieren, wie im controller mode?
 
-den gesamten code kritisch reviewen von bg3-zoom, bg3-mod-loader, bg3-hue-sync und bg3-party-size. auf eleganz, sauberkeit, codequalität, etc. ai smell überall entfernen. gut dokumentiert. alles auf englisch. alle projekte folgen den selben konventionen.
+icon for bg3 mod loader
 
-umfangreichen händischen testplan für alle einzelnen aspekte der bg3-zoom-mod zusammenstellen
+put together a comprehensive manual test plan covering every individual aspect of the bg3-zoom mod

@@ -10,3 +10,6 @@ build/
 # BG3's own logs, written into the working dir when the game runs from here
 gold.*.log
 network.*.log
+
+# local planning/spec notes (superpowers), kept on disk but not tracked
+docs/superpowers/
