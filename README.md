@@ -70,8 +70,8 @@ Each device **starts** in its default and you **cycle** through a configurable r
 
 | Option                    | Default                              | What it does                                             |
 |---------------------------|--------------------------------------|----------------------------------------------------------|
-| `controller_default_mode` | `"third_person"`                     | Mode the controller starts in.                           |
-| `kbm_default_mode`        | `"third_person"`                     | Mode mouse/keyboard starts in.                           |
+| `controller_default_mode` | `"first_person"`                     | Mode the controller starts in.                           |
+| `kbm_default_mode`        | `"first_person"`                     | Mode mouse/keyboard starts in.                           |
 | `switchable_modes`        | `"normal, third_person, first_person"` | Ordered ring the runtime toggle cycles through.        |
 | `kbm_toggle_key`          | `"grave"`                            | Key that cycles the mouse/keyboard mode.                 |
 
@@ -89,8 +89,8 @@ your mode.
 
 | Option         | Default | What it does                                                         |
 |----------------|---------|----------------------------------------------------------------------|
-| `nrm_max_zoom` | `0.0`   | Max zoom-out distance (`0` = vanilla ~12; e.g. `30` to see much more). |
-| `nrm_min_zoom` | `0.0`   | Min zoom-in distance (`0` = vanilla 3.5; lower = closer).            |
+| `nrm_max_zoom` | `30.0`  | Max zoom-out distance (`0` = vanilla ~12; e.g. `30` to see much more). |
+| `nrm_min_zoom` | `0.5`   | Min zoom-in distance (`0` = vanilla 3.5; lower = closer).            |
 | `nrm_flatten`  | `false` | Fix a flatter, more horizontal camera angle.                        |
 | `nrm_pitch`    | `20.0`  | That angle in degrees (smaller = flatter); only if `nrm_flatten`.   |
 
@@ -104,7 +104,7 @@ your mode.
 | `*_yaw_speed`         | `1.0`      | `1.5`      | Horizontal-look (turn) speed.                         |
 | `*_invert_pitch`      | `false`    | `false`    | Invert vertical look.                                 |
 | `fp_hide_model`       | —          | `true`     | (first-person only) hide your own character's model.  |
-| `*_eye_height`        | `0.0`      | `0.05`     | Raise the eye/camera-target height (world units).     |
+| `*_eye_height`        | `0.0`      | `0.07`     | Raise the eye/camera-target height (world units).     |
 
 ### Third-person / first-person controls
 

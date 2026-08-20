@@ -4,6 +4,7 @@
 wichtig: wenn ich in fp/tp-mode einen dialog starte oder das inventar (oder irgendwelche anderen menüs) öffne, ist der cursor immer noch locked im zentrum - da muss der cursor immer überall freigegeben werden. 
 auch wenn ein kampf startet. und sobald wir wieder in den normalen "travel"-mode wechseln, wird der cursor wieder fixiert im zentrum.
 
+und wenn wir durch die modi togglen und auf "normal" zurückkommen, soll die kamera immer etwas rauszoomen (so auf zoom 15.0?), um zu verdeutlichen, dass wir wieder im top-down-view mode sind.
 
 gibt es noch aspekte, die wir konfigurierbar machen sollten?
 

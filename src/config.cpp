@@ -6,15 +6,15 @@
 #include <sys/stat.h>
 
 Config config_defaults() {
-    return Config{ /*controller_default_mode*/CAM_THIRD_PERSON, /*kbm_default_mode*/CAM_THIRD_PERSON,
+    return Config{ /*controller_default_mode*/CAM_FIRST_PERSON, /*kbm_default_mode*/CAM_FIRST_PERSON,
                    /*switchable_modes*/{CAM_NORMAL, CAM_THIRD_PERSON, CAM_FIRST_PERSON}, /*switchable_count*/3,
                    /*kbm_toggle_key*/50, /*crosshair*/true,
-                   /*nrm_max_zoom*/0.0f, /*nrm_min_zoom*/0.0f, /*nrm_flatten*/false, /*nrm_pitch*/20.0f,
+                   /*nrm_max_zoom*/30.0f, /*nrm_min_zoom*/0.5f, /*nrm_flatten*/false, /*nrm_pitch*/20.0f,
                    /*tp_min_zoom*/1.0f, /*tp_max_zoom*/3.5f, /*tp_pitch_speed*/1.0f,
                    /*tp_yaw_speed*/1.0f, /*tp_invert_pitch*/false, /*tp_eye_height*/0.0f,
                    /*fp_min_zoom*/0.01f, /*fp_max_zoom*/0.01f, /*fp_pitch_speed*/2.0f,
                    /*fp_yaw_speed*/1.5f, /*fp_invert_pitch*/false, /*fp_hide_model*/true,
-                   /*fp_eye_height*/0.05f };
+                   /*fp_eye_height*/0.07f };
 }
 
 static void trim(char*& s, char*& end) {
@@ -173,62 +173,112 @@ Config load_config() {
         FILE* w = fopen(file, "w");
         if (w) {
             fputs(
-                "# BG3MacCameraTweaks configuration.\n"
-                "# Edit and save while the game runs; changes apply within a second or two.\n"
+                "# ============================================================================\n"
+                "#  BG3MacCameraTweaks  -  configuration\n"
+                "# ============================================================================\n"
+                "# You can edit this file WHILE the game is running - just save, and the camera\n"
+                "# updates within a second or two. Great for dialing in values by feel.\n"
+                "# Lines starting with '#' are comments. Text values go in \"quotes\", numbers and\n"
+                "# true/false do not. Delete this file to regenerate it with these defaults.\n"
                 "\n"
-                "# Camera modes. BG3 switches the active input device live (controller vs mouse/keyboard);\n"
-                "# each device keeps its own current mode. Available modes:\n"
-                "#   normal        - BG3's usual camera + click-to-move; optional classic tweaks below\n"
-                "#   third_person  - over-the-shoulder action cam: stick/mouse look + WASD, model visible\n"
-                "#   first_person  - ego view: look + WASD, your own model hidden\n"
-                "# Combat, dialog and menus always fall back to BG3's normal cameras automatically.\n"
                 "\n"
-                "# The mode each device STARTS in (must be one of switchable_modes, else it's added):\n"
-                "controller_default_mode = \"third_person\"\n"
-                "kbm_default_mode        = \"third_person\"\n"
-                "# The ordered ring of modes the runtime toggle cycles through. Toggle = double-tap R3\n"
-                "# (controller) or kbm_toggle_key (mouse/keyboard); each press advances to the next.\n"
+                "# ============================================================================\n"
+                "#  CAMERA MODES\n"
+                "# ============================================================================\n"
+                "# There are three camera modes:\n"
+                "#\n"
+                "#   normal        BG3's usual camera: free zoom + click-to-move. Optional classic\n"
+                "#                 tweaks (further zoom-out, etc.) are in the 'normal mode' section.\n"
+                "#   third_person  Over-the-shoulder action cam. You steer the look with the stick\n"
+                "#                 or mouse and move with WASD; your character stays visible.\n"
+                "#   first_person  True ego view: look around, move with WASD, your own character\n"
+                "#                 model is hidden so it doesn't block the view.\n"
+                "#\n"
+                "# Controller and mouse/keyboard are tracked separately - BG3 knows which you're\n"
+                "# using and each remembers its own mode. During combat, dialogue and menus the\n"
+                "# mod automatically steps aside and BG3's normal cameras take over.\n"
+                "\n"
+                "# The mode each input device STARTS in when you load a game.\n"
+                "# One of: normal / third_person / first_person.\n"
+                "controller_default_mode = \"first_person\"\n"
+                "kbm_default_mode        = \"first_person\"\n"
+                "\n"
+                "# The list of modes you can flip through in-game, in order. Pressing the toggle\n"
+                "# (see below) switches the ACTIVE device to the next mode here and wraps around.\n"
+                "# Trim it to just the modes you want, e.g. \"first_person, normal\".\n"
                 "switchable_modes = \"normal, third_person, first_person\"\n"
-                "# Physical key that cycles the mouse/keyboard mode. Names: grave (default, = backtick on\n"
-                "# US / '<' on German ISO), tab, f1-f12, letters, digits, ... or a raw macOS keycode.\n"
-                "# Avoid w/a/s/d (used for movement).\n"
+                "\n"
+                "# How you switch modes at runtime:\n"
+                "#   Controller       -  double-tap R3 (press the right stick in). Fixed, not configurable.\n"
+                "#   Mouse/keyboard   -  press the key named below.\n"
+                "# kbm_toggle_key accepts a key NAME: grave (the default; that's the backtick ` key\n"
+                "# on a US layout, or the < key next to Z/Y on a German ISO layout), tab, f1-f12,\n"
+                "# any letter or digit, and more. (A raw macOS keycode number also works.)\n"
+                "# Tip: don't use w/a/s/d - those move your character.\n"
                 "kbm_toggle_key = \"grave\"\n"
                 "\n"
-                "# In third/first-person on mouse/keyboard the cursor locks to screen centre (aim\n"
-                "# reticle): what's centred is what you hover/target; left-click interacts. crosshair\n"
-                "# keeps that centre cursor visible (BG3's hand appears over interactables); false hides it.\n"
+                "\n"
+                "# ============================================================================\n"
+                "#  AIM CURSOR  (third-person & first-person, mouse/keyboard)\n"
+                "# ============================================================================\n"
+                "# In these modes the mouse cursor is locked to the centre of the screen and acts\n"
+                "# as an aim reticle: whatever is centred is what you hover and left-click to use.\n"
+                "# Your own (centred) character is skipped, and the mod aims THROUGH your body so\n"
+                "# you can target the thing right in front of you.\n"
+                "#   true   keep that centre cursor visible (turns into BG3's hand over usable things)\n"
+                "#   false  hide it for a completely clean view\n"
                 "crosshair = true\n"
                 "\n"
-                "# --- normal-mode tweaks: classic zoom/pitch for BG3's usual camera. Apply only in\n"
-                "#     'normal' mode. 0 / false = leave that aspect at untouched vanilla. ---\n"
-                "# How far the camera can pull OUT. 0 = vanilla (~12). Higher = see more (e.g. 30).\n"
-                "nrm_max_zoom = 0.0\n"
-                "# Nearest distance you can zoom IN to. 0 = vanilla (3.5). LOWER = deeper (e.g. 0.5 is\n"
-                "# right over the shoulder). Must be below nrm_max_zoom to take effect.\n"
-                "nrm_min_zoom = 0.0\n"
-                "# Fix a flatter, more horizontal camera angle (more horizon) instead of vanilla's\n"
-                "# auto-steepening top-down. false = vanilla angle.\n"
-                "nrm_flatten  = false\n"
-                "# The flattened angle in degrees (only if nrm_flatten = true). Smaller = flatter,\n"
-                "# larger = steeper; vanilla is ~40.\n"
-                "nrm_pitch    = 20.0\n"
                 "\n"
-                "# --- third_person settings ---\n"
-                "tp_min_zoom     = 1.0\n"    // min camera distance
-                "tp_max_zoom     = 3.5\n"    // view distance (bigger = further back)
-                "tp_pitch_speed  = 1.0\n"    // vertical-look sensitivity
-                "tp_yaw_speed    = 1.0\n"    // horizontal-look (turn) speed
-                "tp_invert_pitch = false\n"  // flip look up/down
-                "tp_eye_height   = 0.0\n"    // raise the camera-target height (world units)
+                "# ============================================================================\n"
+                "#  NORMAL MODE  -  classic tweaks for BG3's usual camera\n"
+                "# ============================================================================\n"
+                "# These only apply in 'normal' mode. Set a value to 0 (or false) to leave that\n"
+                "# aspect exactly as vanilla BG3.\n"
                 "\n"
-                "# --- first_person settings ---\n"
-                "fp_min_zoom     = 0.01\n"   // fixed min distance (keep > 0)
-                "fp_max_zoom     = 0.01\n"   // fixed view distance (smaller = closer to true eye)
-                "fp_pitch_speed  = 2.0\n"    // vertical-look sensitivity
-                "fp_yaw_speed    = 1.5\n"    // horizontal-look (turn) speed
-                "fp_invert_pitch = false\n"  // flip look up/down
-                "fp_hide_model   = true\n"   // hide your own character's model
-                "fp_eye_height   = 0.05\n",  // raise the eye/camera height (world units)
+                "# How far the camera can zoom OUT. Vanilla stops at about 12.\n"
+                "# Higher = lean back and see much more of the area. 0 = leave vanilla.\n"
+                "nrm_max_zoom = 30.0\n"
+                "\n"
+                "# How close the camera can zoom IN. Vanilla stops at about 3.5.\n"
+                "# LOWER = get closer (0.5 is right over the shoulder). Must be below nrm_max_zoom.\n"
+                "# 0 = leave vanilla.\n"
+                "nrm_min_zoom = 0.5\n"
+                "\n"
+                "# Allow a flatter, more horizontal angle instead of BG3's auto top-down tilt.\n"
+                "# true = use the angle below, false = leave vanilla.\n"
+                "nrm_flatten = false\n"
+                "\n"
+                "# The flattened angle in degrees (only used when nrm_flatten = true).\n"
+                "# Smaller = flatter / more horizon, larger = steeper. Vanilla is around 40.\n"
+                "nrm_pitch = 20.0\n"
+                "\n"
+                "\n"
+                "# ============================================================================\n"
+                "#  THIRD-PERSON MODE\n"
+                "# ============================================================================\n"
+                "# Over-the-shoulder action cam. Look + WASD; your character stays visible.\n"
+                "\n"
+                "tp_min_zoom     = 1.0    # closest the camera can sit to your character\n"
+                "tp_max_zoom     = 3.5    # resting distance - bigger = further back / more over-the-shoulder\n"
+                "tp_pitch_speed  = 1.0    # how fast looking up/down responds (bigger = faster)\n"
+                "tp_yaw_speed    = 1.0    # how fast turning left/right responds (bigger = faster)\n"
+                "tp_invert_pitch = false  # true = push up to look down (inverted vertical look)\n"
+                "tp_eye_height   = 0.0    # nudge the look point up (+) or down (-), in world units\n"
+                "\n"
+                "\n"
+                "# ============================================================================\n"
+                "#  FIRST-PERSON MODE\n"
+                "# ============================================================================\n"
+                "# True ego view. Look + WASD; your own model is hidden.\n"
+                "\n"
+                "fp_min_zoom     = 0.01   # keep just above 0 (0 collapses the camera to a black screen)\n"
+                "fp_max_zoom     = 0.01   # camera distance - keep tiny so the view sits right at the eyes\n"
+                "fp_pitch_speed  = 2.0    # how fast looking up/down responds (bigger = faster)\n"
+                "fp_yaw_speed    = 1.5    # how fast turning left/right responds (bigger = faster)\n"
+                "fp_invert_pitch = false  # true = push up to look down (inverted vertical look)\n"
+                "fp_hide_model   = true   # hide your own character model so it doesn't fill the view\n"
+                "fp_eye_height   = 0.07   # raise (+) or lower (-) the eye height, in world units\n",
                 w);
             fclose(w);
         }
