@@ -6,7 +6,7 @@
 #include <sys/stat.h>
 
 Config config_defaults() {
-    return Config{ /*controller_default_mode*/CAM_FIRST_PERSON, /*kbm_default_mode*/CAM_FIRST_PERSON,
+    return Config{ /*controller_default_mode*/CAM_NORMAL, /*kbm_default_mode*/CAM_NORMAL,
                    /*switchable_modes*/{CAM_NORMAL, CAM_THIRD_PERSON, CAM_FIRST_PERSON}, /*switchable_count*/3,
                    /*kbm_toggle_key*/50, /*crosshair*/true,
                    /*crosshair_gap*/4.0f, /*crosshair_length*/8.0f, /*crosshair_thickness*/2.0f,
@@ -253,8 +253,8 @@ Config load_config() {
                 "\n"
                 "# The mode each input device STARTS in when you load a game.\n"
                 "# One of: normal / third_person / first_person.\n"
-                "controller_default_mode = \"first_person\"\n"
-                "kbm_default_mode        = \"first_person\"\n"
+                "controller_default_mode = \"normal\"\n"
+                "kbm_default_mode        = \"normal\"\n"
                 "\n"
                 "# The list of modes you can flip through in-game, in order. Pressing the toggle\n"
                 "# (see below) switches the ACTIVE device to the next mode here and wraps around.\n"
@@ -291,7 +291,7 @@ Config load_config() {
                 "crosshair_length    = 8      # length of each arm\n"
                 "crosshair_thickness = 2      # line thickness\n"
                 "crosshair_dot       = true   # small dot in the centre\n"
-                "crosshair_color     = white  # white/green/red/yellow/cyan/magenta/orange/gray or #RRGGBB\n"
+                "crosshair_color     = \"white\"  # white/green/red/yellow/cyan/magenta/orange/gray or #RRGGBB\n"
                 "crosshair_opacity   = 0.95   # 0..1 line/dot opacity\n"
                 "crosshair_outline   = true   # dark halo behind the lines for contrast\n"
                 "\n"
@@ -304,7 +304,7 @@ Config load_config() {
                 "mouse_sensitivity     = 1.0    # extra multiplier for mouse look (mouse only)\n"
                 "controller_look_speed = 1.0    # extra multiplier for controller vertical look\n"
                 "controller_deadzone   = 0.15   # ignore right-stick input below this magnitude\n"
-                "controller_toggle     = double # R3 mode switch: 'double' (double-tap) or 'single'\n"
+                "controller_toggle     = \"double\" # R3 mode switch: 'double' (double-tap) or 'single'\n"
                 "zoom_out_hold         = 45     # frames the normal-return zoom-out holds (see nrm_return_zoom)\n"
                 "look_smoothing        = 0.0    # 0 = instant/raw look; higher (up to ~0.9) = smoother but laggier\n"
                 "\n"
