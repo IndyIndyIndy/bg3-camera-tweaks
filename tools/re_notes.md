@@ -22,8 +22,8 @@ Fields within a sub-block:
 |-------------------------------|--------|--------------------------------------------------------------|
 | max zoom distance             | `0x28` | vanilla 12 / 15 / 19                                          |
 | min zoom distance             | `0x2c` | vanilla 3.5 / 4 / 0.5                                        |
-| pitch curve (4 control pts)   | `0x160`–`0x16c` | feeds the smoothed pitch path; NOT used for first-person |
-| lower pitch limit (2)         | `0x178` / `0x17c` |                                                    |
+| pitch curve (4 control pts)   | `0x160`–`0x16c` | feeds the smoothed pitch path; NOT used for first-person. Vanilla exploration ≈ `[40.7, 19.0, 49.2, 32.7]°` — this is the actual normal-mode pitch (purely zoom-driven; no manual input in vanilla). |
+| lower pitch limit (2)         | `0x178` / `0x17c` | vanilla ≈ `39.7 / 32.7` — these do NOT clamp the curve (curve points fall outside them), so they're not a "free pitch" lever. `nrm_free_pitch` instead drives `gcb+0x164` directly (SetRotation). |
 | camera target offset — lateral | `0x64` (default) / `0x70` (controller) | over-the-shoulder side shift (`tp_side_offset` adds to it) |
 | camera target offset — vertical | `0x68` (default) / `0x74` (controller) | **eye height** (`fp_eye_height` / `tp_eye_height` adds to it) |
 

@@ -321,6 +321,13 @@ static volatile bool  g_ctrl_toggle_double = true;
 static volatile int   g_zoom_out_hold = 45;
 static volatile bool  g_fp_invert_yaw = false, g_tp_invert_yaw = false;
 static volatile bool  g_fp_seed       = false;  // seed g_fp_pitch from the live angle on next drive
+// Normal-mode manual vertical tilt (hold key + mouse drag). Runs only in normal mode when enabled.
+static volatile bool  g_nrm_free_pitch = false; // cfg.nrm_free_pitch
+static volatile int   g_nrm_pitch_key  = 17;    // cfg.nrm_pitch_key (keyCode held to drag-tilt; 't')
+static volatile bool  g_nrm_pitch_hold = false; // the tilt key is currently held (set by the input monitor)
+static volatile float g_nrm_pitch      = 30.0f; // current manual normal-mode pitch (degrees)
+static volatile bool  g_nrm_pitch_seed = false; // seed g_nrm_pitch from the live angle on next drive
+static volatile bool  g_nrm_tilted     = false; // user has tilted → keep holding the angle each frame
 
 // Mouse/keyboard first-person (captured FPS look). Deltas are accumulated by an NSEvent monitor on
 // the main thread and consumed each frame; when engaged we hide+decouple the cursor.
@@ -445,6 +452,8 @@ bool apply_value_tweaks(const Config& cfg) {
     g_tp_yaw_speed = fminf(10.0f, fmaxf(0.05f, cfg.tp_yaw_speed));
     g_tp_invert    = cfg.tp_invert_pitch;
     g_nrm_return_zoom = cfg.nrm_return_zoom;
+    g_nrm_free_pitch = cfg.nrm_free_pitch;
+    g_nrm_pitch_key  = cfg.nrm_pitch_key;
     g_mouse_sens    = fminf(20.0f, fmaxf(0.05f, cfg.mouse_sensitivity));
     g_ctrl_look     = fminf(20.0f, fmaxf(0.05f, cfg.controller_look_speed));
     g_ctrl_deadzone = fminf(0.9f, fmaxf(0.0f, cfg.controller_deadzone));
@@ -952,6 +961,28 @@ static void drive_mouselook(void* gcb, intptr_t slide) {
     ((SetRotation_fn)(kSetRotationFn + (uintptr_t)slide))(gcb, g_yaw_applied, false, false);
 }
 
+// Normal-mode manual vertical tilt: BG3's normal camera derives pitch from zoom (no manual input), so
+// we take over the vertical angle when the player drag-tilts. While the tilt key is held we consume the
+// mouse Y delta into g_nrm_pitch; once tilted we keep writing that angle each frame (post-update, so we
+// win over the zoom curve) — the yaw (heading) is left untouched, so BG3's own rotation still works.
+static void drive_nrm_pitch(void* gcb, intptr_t slide) {
+    float horiz = 0;
+    if (!safe_read((uintptr_t)gcb + kGcbHorizOff, &horiz, 4)) return;
+    if (g_nrm_pitch_seed) {  // start from the live angle so the takeover doesn't jump
+        float vert = 0;
+        if (safe_read((uintptr_t)gcb + kGcbVertOff, &vert, 4)) g_nrm_pitch = fminf(89.0f, fmaxf(1.0f, vert));
+        g_nrm_pitch_seed = false;
+    }
+    if (g_nrm_pitch_hold) {
+        double dy = g_mouse_dy; g_mouse_dx = 0.0; g_mouse_dy = 0.0;   // only Y tilts; ignore X (keep heading)
+        // mouse up (negative dy) → lower pitch = toward the horizon; down → higher = more top-down.
+        g_nrm_pitch = fminf(89.0f, fmaxf(1.0f, g_nrm_pitch + (float)dy * kMousePitchScale * g_mouse_sens));
+        g_nrm_tilted = true;
+    }
+    *(float*)((uintptr_t)gcb + kGcbVertOff) = g_nrm_pitch;
+    ((SetRotation_fn)(kSetRotationFn + (uintptr_t)slide))(gcb, horiz, false, false);
+}
+
 // Warp the cursor to the centre of the main display (aim reticle for third/first-person picking).
 static void warp_cursor_center() {
     CGDirectDisplayID d = CGMainDisplayID();
@@ -1113,6 +1144,10 @@ static void mouse_input_setup_once() {
             NSEventType t = e.type;
             if (t == NSEventTypeKeyDown || t == NSEventTypeKeyUp) {
                 bool down = (t == NSEventTypeKeyDown);
+                if (g_nrm_free_pitch && (int)e.keyCode == g_nrm_pitch_key) {  // hold-to-tilt (normal mode)
+                    g_nrm_pitch_hold = down;
+                    return nil;                          // swallow so BG3 doesn't also act on the held key
+                }
                 if (down && !e.isARepeat && (int)e.keyCode == g_kbm_toggle_key) {  // cycle key (cfg.kbm_toggle_key)
                     cycle_advance(false);                       // advance mouse/keyboard to the next mode
                     log_line("kbm cycle key: -> mode %d (idx %d)", effective_mode(false), g_mode_idx_kbm);
@@ -1256,9 +1291,19 @@ extern "C" void on_camera_update(void* x0, void* x1, void* x2) {
     bool kbmCapture = kbmLook && g_open_menu == 0;
     g_fp_look = look;                            // gates the controller input hook (zoom/yaw)
 
-    // Cursor capture follows the mouse-look state (set_mouse_capture is idempotent).
-    g_mouse_capture_want = kbmCapture;
-    set_mouse_capture(kbmCapture);
+    // Normal-mode free pitch: hold the tilt key + drag the mouse to tilt; the angle is then held.
+    bool nrmPitchActive = (mode == CAM_NORMAL && g_nrm_free_pitch && gcb &&
+                           !g_menu_open && !g_in_dialog && fp_free_roam(gcb));
+    if (mode != CAM_NORMAL) g_nrm_tilted = false;   // leaving normal resets to BG3's zoom-driven tilt
+    static bool nrmHoldPrev = false;
+    bool nrmDrag = nrmPitchActive && g_nrm_pitch_hold;
+    if (nrmDrag && !nrmHoldPrev) { g_nrm_pitch_seed = true; g_mouse_dx = 0.0; g_mouse_dy = 0.0; }  // seed, no jump
+    nrmHoldPrev = nrmDrag;
+
+    // Cursor capture follows the mouse-look state (set_mouse_capture is idempotent). The normal-mode
+    // drag also decouples the mouse while the tilt key is held so its motion only yields deltas.
+    g_mouse_capture_want = kbmCapture || nrmDrag;
+    set_mouse_capture(kbmCapture || nrmDrag);
     if (!(active && controllerMode)) g_ctrl_ui_open = false;  // clear only on a real device/mode change (not engaged blips)
     // Show the crosshair reticle in gameplay for BOTH devices (KBM capture OR controller look).
     // Controller mirrors kbmCapture's gates: hide it when a panel is open (KBM hotkey or R2 radial).
@@ -1288,6 +1333,8 @@ extern "C" void on_camera_update(void* x0, void* x1, void* x2) {
     // the view holds instead of the engine pulling the pitch down. Warp only while actually capturing.
     if (look)         drive_pitch_tick(gcb, g_slide);
     else if (kbmLook) { drive_mouselook(gcb, g_slide); if (kbmCapture) warp_cursor_center(); }
+    // Normal-mode manual tilt: consume the drag while held, and keep holding the angle once tilted.
+    if (nrmPitchActive && (nrmDrag || g_nrm_tilted)) { drive_nrm_pitch(gcb, g_slide); if (nrmDrag) warp_cursor_center(); }
     // Hide the model only in first-person; third-person keeps it visible (over-the-shoulder).
     model_hide_tick(engaged && mode == CAM_FIRST_PERSON && g_fp_hide_model, g_slide);
     // Exclude the controlled character from cursor picking in KBM look (it's centred under the

@@ -73,6 +73,10 @@ struct Config {
     float tp_fov;                  // field of view in third_person (degrees; 0 = leave BG3 default)
     float fp_fov;                  // field of view in first_person (degrees; 0 = leave BG3 default)
     float look_smoothing;          // 0 = instant/raw look (default); higher (→1) = smoother, more lag
+
+    // normal-mode manual vertical tilt (BG3's normal camera has no native pitch input; we add one).
+    bool  nrm_free_pitch;   // enable: HOLD nrm_pitch_key + drag the mouse up/down to tilt; default false
+    int   nrm_pitch_key;    // physical keyCode held to drag-tilt in normal mode; default 't'
 };
 
 Config config_defaults();

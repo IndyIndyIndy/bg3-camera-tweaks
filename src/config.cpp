@@ -24,7 +24,8 @@ Config config_defaults() {
                    /*mouse_sensitivity*/1.0f, /*controller_look_speed*/1.0f, /*controller_deadzone*/0.15f,
                    /*controller_toggle_double*/true, /*zoom_out_hold*/45, /*crosshair_opacity*/0.95f,
                    /*crosshair_outline*/true, /*tp_invert_yaw*/false, /*fp_invert_yaw*/false,
-                   /*tp_fov*/0.0f, /*fp_fov*/0.0f, /*look_smoothing*/0.0f };
+                   /*tp_fov*/0.0f, /*fp_fov*/0.0f, /*look_smoothing*/0.0f,
+                   /*nrm_free_pitch*/false, /*nrm_pitch_key*/17 /* 't' */ };
 }
 
 static void trim(char*& s, char*& end) {
@@ -154,6 +155,8 @@ void config_parse_string(const char* text, Config& cfg) {
                 else if (!strcmp(k, "nrm_flatten"))     parse_bool(v, cfg.nrm_flatten);
                 else if (!strcmp(k, "nrm_pitch"))       parse_float(v, cfg.nrm_pitch);
                 else if (!strcmp(k, "nrm_return_zoom")) parse_float_any(v, cfg.nrm_return_zoom);
+                else if (!strcmp(k, "nrm_free_pitch"))  parse_bool(v, cfg.nrm_free_pitch);
+                else if (!strcmp(k, "nrm_pitch_key"))   parse_key(v, cfg.nrm_pitch_key);
                 else if (!strcmp(k, "tp_min_zoom"))     parse_float(v, cfg.tp_min_zoom);
                 else if (!strcmp(k, "tp_max_zoom"))     parse_float(v, cfg.tp_max_zoom);
                 else if (!strcmp(k, "tp_pitch_speed"))  parse_float(v, cfg.tp_pitch_speed);
@@ -332,6 +335,15 @@ Config load_config() {
                 "# When you cycle back to normal mode, the camera zooms out to this distance as a\n"
                 "# top-down cue. 0 = don't (leave the distance as-is).\n"
                 "nrm_return_zoom = 15.0\n"
+                "\n"
+                "# Manual vertical tilt for the normal camera (BG3 normally only tilts with zoom).\n"
+                "# With this on, HOLD the key below and drag the mouse up/down to tilt the camera;\n"
+                "# let go and the angle stays put (zoom then only changes distance, not the angle).\n"
+                "# Cycle away from normal and back to reset to BG3's automatic tilt.\n"
+                "nrm_free_pitch = false\n"
+                "# The key you HOLD to drag-tilt. Accepts a key name (letters, digits, f1-f12, tab,\n"
+                "# grave, ...). Pick one you don't need during play - it's swallowed while held.\n"
+                "nrm_pitch_key  = \"t\"\n"
                 "\n"
                 "\n"
                 "# ============================================================================\n"

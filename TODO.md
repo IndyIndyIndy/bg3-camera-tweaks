@@ -1,23 +1,18 @@
 # BG3MacCameraTweaks — TODO
 
-schau /Users/christianessl/Library/Application Support/BG3Mods/BG3MacCameraTweaks/config.toml an - das, was da grad drin steht alles, sollten defaults werden, die bei der ersten installation des mods in die config geschrieben werden.
+schau /Users/christianessl/Library/Application Support/BG3Mods/BG3MacCameraTweaks/config.toml an - 
+das, was da grad drin steht alles, sollten defaults werden, die bei der ersten installation des mods in die config geschrieben werden.
+danach mit den neuen default configs überschreibst du meine config.toml mit der default-vorlage, damit ich alle aktuellen config-parameter dort habe.
 
 cleanup
 
 umfangreichen händischen testplan für alle einzelnen aspekte der mod zusammenstellen
 
 ## Camera full-parity — bring "Native Camera Tweaks" to macOS (NEXT)
-Extend the config-patcher / hooks to match the most-downloaded camera mod. Each is a small RE
-spike (find the field/limit in the camera config object we already map, or hook the relevant
-`ecl::CameraSystem` function) + a config key + in-game verification.
-- [ ] **FOV control** — locate the FOV field (camera config object or a `SetFOV`/camera-param
-      function) and expose `fov` in config. Verify no HUD/clipping breakage.
-- [ ] **Free pitch (mouse/keyboard, in AND out of combat)** — relax `CollisionMaxPitch` / the pitch
-      limits so vertical tilt is free without controller/first-person; config `unlock_pitch_free`.
-      (We already drive pitch for controller first-person; this is the general-camera version.)
-- [ ] **Controller stick tuning** — expose right-stick rotate/zoom sensitivity + optional axis
-      invert (via the config fields `CameraPitchSpeed`/`ControllerCursorPitchSpeed`, or the
-      `OnInputEvent` hook we already use).
+- [x] **Free pitch (normal mode, mouse/keyboard)** — done. BG3's normal camera has NO native pitch
+      input (angle is purely zoom-driven via the pitch curve; the `0x178/0x17c` "limits" don't clamp
+      it), so we ADD manual tilt: `nrm_free_pitch` + hold `nrm_pitch_key` and drag the mouse to take
+      over `gcb+0x164` via SetRotation (post-update). Angle holds after release; resets on mode change.
 - [ ] **Tactical (top-down) camera** — height/angle/max-height tweaks for the tactical cam
       (special sub-block 0xc80 fields); config keys.
 - [ ] **Disable auto-rotate / camera follow** — find the `GameCameraAutoRotate*` flags and expose
