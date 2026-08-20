@@ -315,6 +315,8 @@ static volatile float g_look_speed = 1.0f, g_look_yaw = 1.0f; static volatile bo
 static volatile bool  g_look_invert_yaw = false;   // active horizontal-invert for the current mode
 // Input fine-tuning + toggle/pulse extras (from cfg; defaults = current behaviour).
 static volatile float g_mouse_sens = 1.0f, g_ctrl_look = 1.0f, g_ctrl_deadzone = 0.15f;
+static volatile float g_look_smoothing = 0.0f;      // 0 = instant; →1 = smoother/laggier
+static volatile float g_yaw_target = 0.0f, g_yaw_applied = 0.0f, g_pitch_applied = 0.0f;  // eased look state
 static volatile bool  g_ctrl_toggle_double = true;
 static volatile int   g_zoom_out_hold = 45;
 static volatile bool  g_fp_invert_yaw = false, g_tp_invert_yaw = false;
@@ -447,6 +449,7 @@ bool apply_value_tweaks(const Config& cfg) {
     g_zoom_out_hold = cfg.zoom_out_hold > 0 ? cfg.zoom_out_hold : 45;
     g_fp_invert_yaw = cfg.fp_invert_yaw;
     g_tp_invert_yaw = cfg.tp_invert_yaw;
+    g_look_smoothing = fminf(0.95f, fmaxf(0.0f, cfg.look_smoothing));
     // Pitch clamps (clamp to sane bounds; ensure min < max).
     g_fp_pitch_min = fmaxf(-89.0f, fminf(89.0f, cfg.fp_pitch_min));
     g_fp_pitch_max = fmaxf(g_fp_pitch_min + 1.0f, fminf(89.0f, cfg.fp_pitch_max));
@@ -886,6 +889,14 @@ static const size_t kGcbHorizOff  = 0xac;    // horizontal angle (what SetRotati
 static const size_t kGcbVertOff   = 0x164;   // vertical angle (pitch)
 static const size_t kGcbModeOff   = 0xa8;    // camera behavior flags; bit0 = combat mode
 static const size_t kCfgSpecialOff = 0x1362; // config byte: nonzero = special camera (dialog/cinematic)
+// Ease `applied` toward `target` by factor k (k=1 → instant). g_look_smoothing sets 1-k.
+static float look_ease_k() { return g_look_smoothing <= 0.0f ? 1.0f : fmaxf(0.04f, 1.0f - g_look_smoothing); }
+static float ease_angle(float applied, float target, float k) {
+    float d = target - applied;
+    while (d > 180.0f) d -= 360.0f;
+    while (d < -180.0f) d += 360.0f;
+    return applied + d * k;
+}
 static void drive_pitch_tick(void* gcb, intptr_t slide) {
     float horiz = 0;
     if (!safe_read((uintptr_t)gcb + kGcbHorizOff, &horiz, 4)) return;  // preserve current heading
@@ -893,9 +904,11 @@ static void drive_pitch_tick(void* gcb, intptr_t slide) {
         float vert = 0;
         if (safe_read((uintptr_t)gcb + kGcbVertOff, &vert, 4))
             g_fp_pitch = fminf(g_pitch_max, fmaxf(g_pitch_min, vert));
+        g_pitch_applied = g_fp_pitch;
         g_fp_seed = false;
     }
-    *(float*)((uintptr_t)gcb + kGcbVertOff) = g_fp_pitch;              // set vertical angle
+    g_pitch_applied += (g_fp_pitch - g_pitch_applied) * look_ease_k();  // smooth (no wrap on pitch)
+    *(float*)((uintptr_t)gcb + kGcbVertOff) = g_pitch_applied;          // set vertical angle
     ((SetRotation_fn)(kSetRotationFn + (uintptr_t)slide))(gcb, horiz, false, false);  // rebuild arm
 }
 
@@ -920,15 +933,20 @@ static void drive_mouselook(void* gcb, intptr_t slide) {
         float vert = 0;
         if (safe_read((uintptr_t)gcb + kGcbVertOff, &vert, 4))
             g_fp_pitch = fminf(g_pitch_max, fmaxf(g_pitch_min, vert));
+        g_pitch_applied = g_fp_pitch;
+        g_yaw_target = yaw; g_yaw_applied = yaw;   // seed smoothing from the live angle
         g_fp_seed = false;
     }
     float ydir = g_look_invert_yaw ? -1.0f : 1.0f;                     // mouse right → turn right (unless inverted)
-    yaw += (float)dx * ydir * g_look_yaw * kMouseYawScale * g_mouse_sens;
+    g_yaw_target += (float)dx * ydir * g_look_yaw * kMouseYawScale * g_mouse_sens;
     float pdir = g_look_invert ? -1.0f : 1.0f;                         // mouse up → look up
     g_fp_pitch = fminf(g_pitch_max, fmaxf(g_pitch_min,
                        g_fp_pitch + (float)dy * pdir * g_look_speed * kMousePitchScale * g_mouse_sens));
-    *(float*)((uintptr_t)gcb + kGcbVertOff) = g_fp_pitch;
-    ((SetRotation_fn)(kSetRotationFn + (uintptr_t)slide))(gcb, yaw, false, false);
+    float k = look_ease_k();
+    g_pitch_applied += (g_fp_pitch - g_pitch_applied) * k;             // smooth (k=1 → instant)
+    g_yaw_applied = ease_angle(g_yaw_applied, g_yaw_target, k);
+    *(float*)((uintptr_t)gcb + kGcbVertOff) = g_pitch_applied;
+    ((SetRotation_fn)(kSetRotationFn + (uintptr_t)slide))(gcb, g_yaw_applied, false, false);
 }
 
 // Warp the cursor to the centre of the main display (aim reticle for third/first-person picking).

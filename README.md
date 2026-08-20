@@ -154,8 +154,9 @@ All `nrm_*` / `tp_*` / `fp_*` tuning values are live-tweakable. `controller_defa
 
 **Input tuning** (extra, on top of the per-mode `*_pitch_speed` / `*_yaw_speed`): `mouse_sensitivity`
 (mouse-only multiplier), `controller_look_speed` (controller vertical multiplier),
-`controller_deadzone`, `controller_toggle` (`double`/`single`-tap R3 to switch mode), and
-`zoom_out_hold` (how long the normal-return zoom-out holds).
+`controller_deadzone`, `controller_toggle` (`double`/`single`-tap R3 to switch mode),
+`zoom_out_hold` (how long the normal-return zoom-out holds), and `look_smoothing` (`0` = instant/raw
+look, higher up to ~`0.9` = smoother but with more lag).
 
 ### Tweak it live
 

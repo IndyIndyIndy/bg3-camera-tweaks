@@ -24,7 +24,7 @@ Config config_defaults() {
                    /*mouse_sensitivity*/1.0f, /*controller_look_speed*/1.0f, /*controller_deadzone*/0.15f,
                    /*controller_toggle_double*/true, /*zoom_out_hold*/45, /*crosshair_opacity*/0.95f,
                    /*crosshair_outline*/true, /*tp_invert_yaw*/false, /*fp_invert_yaw*/false,
-                   /*tp_fov*/0.0f, /*fp_fov*/0.0f };
+                   /*tp_fov*/0.0f, /*fp_fov*/0.0f, /*look_smoothing*/0.0f };
 }
 
 static void trim(char*& s, char*& end) {
@@ -178,6 +178,7 @@ void config_parse_string(const char* text, Config& cfg) {
                 else if (!strcmp(k, "fp_pitch_max"))    parse_float_any(v, cfg.fp_pitch_max);
                 else if (!strcmp(k, "fp_invert_yaw"))   parse_bool(v, cfg.fp_invert_yaw);
                 else if (!strcmp(k, "fp_fov"))          parse_float_any(v, cfg.fp_fov);
+                else if (!strcmp(k, "look_smoothing"))  parse_float_any(v, cfg.look_smoothing);
             }
         }
         if (!nl) break;
@@ -302,6 +303,7 @@ Config load_config() {
                 "controller_deadzone   = 0.15   # ignore right-stick input below this magnitude\n"
                 "controller_toggle     = double # R3 mode switch: 'double' (double-tap) or 'single'\n"
                 "zoom_out_hold         = 45     # frames the normal-return zoom-out holds (see nrm_return_zoom)\n"
+                "look_smoothing        = 0.0    # 0 = instant/raw look; higher (up to ~0.9) = smoother but laggier\n"
                 "\n"
                 "\n"
                 "# ============================================================================\n"
