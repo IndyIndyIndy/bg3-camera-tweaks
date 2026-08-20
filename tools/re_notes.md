@@ -132,6 +132,29 @@ reticle. To stop the centred (own) character from being the cursor selection:
   `0xFFC0000000000000`, world 0) before the original runs → self is never hovered/selected.
 - Global `ecl::GameInput::m_ptr` @ `0x108a24148` (not needed for the hook).
 
+### Freeing the cursor for UI panels (no readable "panel open" flag exists)
+Exhaustively verified that opening a panel (inventory/journal/…) changes **nothing** in any reachable
+C++ global — `ls::InputManager::m_ptr` (`0x108b25d08`), `ecl::UIManager::m_ptr` (`0x108a327f0`),
+`ecl::CursorControl::m_ptr` (`0x108a1e6e8`), `ecl::GameInput::m_ptr` — nor in the hover result or the
+DoPick activity (the world pick keeps running behind the panel). `ui::NoesisUIManager::SetBlockMouseEvents`
+and `ecl::CursorControl::Add/RemoveForcedMouseCursor` are never called (BG3's UI is CoherentUI, not
+Noesis). The panel-open state lives only in the CoherentUI/ECS layer; the move-command block is
+enforced at click-consumption time, not as a passive flag. So there is nothing to poll.
+
+Instead we track panel state from the **menu hotkeys** the player presses (in the NSEvent monitor):
+pressing a panel key frees the locked cursor (suspend warp/capture/WASD/look), the same key again or
+Esc re-locks, a different panel key switches and stays free. While freed, keep re-asserting the current
+camera angle via `SetRotation` (zero mouse delta) so the engine doesn't pull the pitch down.
+
+The hotkeys are read from BG3's **own keybindings** — `~/Documents/Larian Studios/Baldur's Gate 3/
+PlayerProfiles/Public/inputconfig_p1.json` (a JSON of only the player's REBOUND actions; format:
+`"ActionName" : [ "key:NAME" ]`; absent → stock default). Actions: `ToggleInventory` (i, confirmed),
+`ToggleInspiration` (p), `UIToggleAlchemy` (h), `ToggleJournal` (j), `ToggleSpells` (k),
+`ToggleReactions` (l), `UIToggleTadpolePowers` (b), `ToggleCharacterOverview` (n), `ToggleMap` (m),
+`TogglePartyCharacterView` (tab). Key names map to macOS keyCodes (letters/digits by position, `tab`,
+`fN`). Tactical/overview camera (`ToggleTacticalCamera`, default `o`) is tracked the same way and, while
+on, disengages the mode to the native camera (like combat/dialog). All hardcoded/auto — no toml config.
+
 ### SOLVED — "hover the object BEHIND the player" (ray-origin offset)
 The clean lever is the **pick ray**, not the entity. The KBM hover ray is built in
 `ecl::PickingHelper::DoPick` (`0x1035cf96c`) by calling `rf::RenderView::ScreenToWorldPos`

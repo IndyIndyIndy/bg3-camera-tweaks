@@ -123,10 +123,17 @@ distance, third-person keeps the model and pulls the camera back (`tp_max_zoom`)
   selection, so you never accidentally click/move-to yourself — and you can target objects/NPCs
   *directly in front of* your own body: the cursor pick ray is pushed past your character so whatever
   is centred behind you becomes the hit (see `tools/re_notes.md`).
+- **UI panels:** opening a panel with its hotkey (inventory, journal, spellbook, character sheet,
+  map, party, …) frees the locked cursor so you can click; pressing the same hotkey again (or **Esc**)
+  re-locks it, and pressing a different panel hotkey switches panels and stays free. The camera keeps
+  its orientation while a panel is open. The panel hotkeys are read automatically from your in-game
+  keybindings (`inputconfig_p1.json`) — no configuration, and it follows any keys you rebound.
+- **Tactical camera:** toggling BG3's tactical/overview camera (default **O**) steps aside to the
+  native camera while it's active, then re-engages your mode when you toggle it off.
 - Alt-tabbing away releases the locked cursor automatically; it re-locks when the game regains focus.
 - Party swap moves the model-hide (first-person) to the new character automatically.
-- Opening the **ESC/pause menu** (or any modal UI), and combat/dialog, release the cursor and fall
-  back to BG3's normal camera; returning to free-roam re-engages your mode.
+- The **ESC/pause menu**, combat and dialog release the cursor and fall back to BG3's normal camera;
+  returning to free-roam re-engages your mode.
 
 All `nrm_*` / `tp_*` / `fp_*` tuning values are live-tweakable. `controller_default_mode` /
 `kbm_default_mode` set the startup mode per device; `switchable_modes` defines the ring and R3 /

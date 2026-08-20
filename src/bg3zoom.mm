@@ -8,6 +8,8 @@
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
+#include <strings.h>
 #include <pthread.h>
 #include <mach-o/dyld.h>
 #include <mach-o/loader.h>
@@ -206,9 +208,87 @@ static volatile int g_kbm_toggle_key      = 50;  // physical keyCode of the KBM 
 // "panel open" flag, so we track it from the hotkeys the player presses: g_open_menu holds which
 // menu key is currently open (0 = none). Same key again, or Esc, closes; a different menu key switches.
 static volatile int g_open_menu = 0;
+static volatile bool g_tactical_on = false;  // BG3 tactical camera toggled on → fall back to native cam
 static int g_menu_keys[16] = {34, 35, 4, 38, 40, 37, 11, 45, 46, 48};  // keyCodes of the panel hotkeys
 static volatile int g_menu_key_count = 10;
 static bool is_menu_key(int kc) { for (int i = 0; i < g_menu_key_count; i++) if (g_menu_keys[i] == kc) return true; return false; }
+
+// Map a BG3 input-config key name (as written in inputconfig_pN.json, e.g. "i", "6", "tab") to its
+// macOS physical keyCode. Returns -1 if unrecognised (e.g. keypad "kp_6").
+static int bg3_key_to_code(const char* s) {
+    if (!s || !s[0]) return -1;
+    if (!s[1]) {  // single character: letter or digit
+        char c = s[0]; if (c >= 'A' && c <= 'Z') c += 32;
+        static const int L[26] = {0,11,8,2,14,3,5,4,34,38,40,37,46,45,31,35,12,15,1,17,32,9,13,7,16,6};
+        static const int D[10] = {29,18,19,20,21,23,22,26,28,25};
+        if (c >= 'a' && c <= 'z') return L[c - 'a'];
+        if (c >= '0' && c <= '9') return D[c - '0'];
+        return -1;
+    }
+    if (!strcasecmp(s, "tab")) return 48;
+    if (!strcasecmp(s, "space")) return 49;
+    if (!strcasecmp(s, "escape") || !strcasecmp(s, "esc")) return 53;
+    if ((s[0] == 'f' || s[0] == 'F') && s[1]) {
+        int n = atoi(s + 1);
+        static const int F[12] = {122,120,99,118,96,97,98,100,101,109,103,111};
+        if (n >= 1 && n <= 12) return F[n - 1];
+    }
+    return -1;
+}
+
+// The keyCode currently bound to `action`, read from BG3's input config (`buf`); `def` if not rebound.
+static int action_key(const char* buf, const char* action, int def) {
+    char pat[64]; snprintf(pat, sizeof(pat), "\"%s\"", action);
+    const char* p = strstr(buf, pat);
+    if (!p) return def;                                // not rebound → stock default
+    const char* end = strchr(p, ']');
+    const char* k = strstr(p, "\"key:");               // first "key:NAME" binding in this action's array
+    if (!k || (end && k >= end)) return def;
+    k += 5; char tok[32]; int i = 0;
+    while (k[i] && k[i] != '"' && i < 31) { tok[i] = k[i]; i++; }
+    tok[i] = 0;
+    int c = bg3_key_to_code(tok);
+    return c >= 0 ? c : def;
+}
+
+static volatile int g_tactical_key = 31;   // keyCode that toggles BG3's tactical camera (default 'o')
+
+// Populate the panel-hotkey set (and the tactical-camera key) from BG3's OWN keybindings, read live
+// from inputconfig_p1.json (a small JSON of the player's REBOUND actions; absent entries keep the
+// stock default). So the cursor-freeing hotkeys follow whatever the player set in-game, automatically.
+static void read_input_config() {
+    static const struct { const char* action; int def; } kMenuActions[] = {
+        {"ToggleInventory", 34},           // i  (confirmed from inputconfig)
+        {"ToggleInspiration", 35},         // p
+        {"UIToggleAlchemy", 4},            // h
+        {"ToggleJournal", 38},             // j
+        {"ToggleSpells", 40},              // k  (spellbook)
+        {"ToggleReactions", 37},           // l
+        {"UIToggleTadpolePowers", 11},     // b  (illithid)
+        {"ToggleCharacterOverview", 45},   // n  (character sheet)
+        {"ToggleMap", 46},                 // m
+        {"TogglePartyCharacterView", 48},  // tab (party)
+    };
+    char buf[8192]; buf[0] = 0;
+    const char* home = getenv("HOME");
+    if (home) {
+        char path[1024];
+        snprintf(path, sizeof(path),
+                 "%s/Documents/Larian Studios/Baldur's Gate 3/PlayerProfiles/Public/inputconfig_p1.json", home);
+        FILE* f = fopen(path, "r");
+        if (f) { size_t n = fread(buf, 1, sizeof(buf) - 1, f); buf[n] = 0; fclose(f); }
+    }
+    int keys[16]; int nk = 0;
+    auto add = [&](int kc) { if (kc < 0) return; for (int i = 0; i < nk; i++) if (keys[i] == kc) return; if (nk < 16) keys[nk++] = kc; };
+    for (auto& a : kMenuActions) add(action_key(buf, a.action, a.def));
+    for (int i = 0; i < nk; i++) g_menu_keys[i] = keys[i];
+    g_menu_key_count = nk;
+    g_tactical_key = action_key(buf, "ToggleTacticalCamera", 31);
+    static char lastlog[160] = {0}; char cur[160]; int q = 0;
+    for (int i = 0; i < nk && q < 130; i++) q += snprintf(cur + q, sizeof(cur) - q, "%d ", keys[i]);
+    q += snprintf(cur + q, sizeof(cur) - q, "| tac=%d", g_tactical_key);
+    if (strcmp(cur, lastlog)) { strncpy(lastlog, cur, sizeof(lastlog) - 1); log_line("menu keys (from BG3 bindings): %s", cur); }
+}
 static volatile bool  g_fp_look            = false;   // controller stick-look active this frame (input hook gate)
 static volatile float g_fp_pitch      = 20.0f;  // current driven vertical angle, degrees
 // Per-mode look sensitivity (config storage).
@@ -295,8 +375,7 @@ bool apply_value_tweaks(const Config& cfg) {
     // Live tuning (read every tick so config edits apply live). The per-device CURRENT mode index is
     // owned at runtime (R3 / key cycle) and only reset from cfg when the cycle definition changes.
     g_kbm_toggle_key = cfg.kbm_toggle_key;
-    { int n = cfg.menu_key_count; if (n < 0) n = 0; if (n > 16) n = 16;
-      for (int i = 0; i < n; i++) g_menu_keys[i] = cfg.menu_keys[i]; g_menu_key_count = n; }
+    read_input_config();   // auto-read the panel hotkeys from BG3's own keybindings (live)
     {
         static int lastCycle[kMaxCycle] = {-1, -1, -1};
         static int lastCount = -1, lastDefC = -1, lastDefK = -1;
@@ -834,6 +913,7 @@ static void mouse_input_setup_once() {
                     int kc = (int)e.keyCode;
                     if (is_menu_key(kc))      g_open_menu = (g_open_menu == kc) ? 0 : kc;  // same=close, else open/switch
                     else if (kc == 53)        g_open_menu = 0;                              // Esc closes the panel
+                    if (kc == g_tactical_key) g_tactical_on = !g_tactical_on;               // O toggles tactical cam
                 }
                 int bit = 0;  // physical WASD keyCodes
                 switch (e.keyCode) { case 13: bit = 1; break; case 0: bit = 2; break;
@@ -926,7 +1006,10 @@ extern "C" void on_camera_update(void* x0, void* x1, void* x2) {
     else                          { g_look_speed = g_tp_speed; g_look_yaw = g_tp_yaw_speed; g_look_invert = g_tp_invert; }
     // Engage (look + WASD) only in a non-vanilla mode, in free-roam, and not in a menu. Combat/dialog
     // keep BG3's vanilla cameras. Look = controller stick; kbmLook = captured mouse look.
-    bool engaged  = active && gcb && !g_menu_open && fp_free_roam(gcb);
+    if (!active) g_tactical_on = false;          // tactical-cam tracking only meaningful in our modes
+    // Tactical camera (BG3's top-down combat overview, toggled with 'o') → step aside to the native
+    // camera while it's active, like combat/dialog/menus do.
+    bool engaged  = active && gcb && !g_menu_open && !g_tactical_on && fp_free_roam(gcb);
     bool look     = engaged && controllerMode;   // controller stick-look
     bool kbmLook  = engaged && !controllerMode;  // mouse/keyboard captured FPS look
     if (!kbmLook) g_open_menu = 0;               // panel tracking only meaningful during KBM look

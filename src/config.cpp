@@ -8,9 +8,7 @@
 Config config_defaults() {
     return Config{ /*controller_default_mode*/CAM_FIRST_PERSON, /*kbm_default_mode*/CAM_FIRST_PERSON,
                    /*switchable_modes*/{CAM_NORMAL, CAM_THIRD_PERSON, CAM_FIRST_PERSON}, /*switchable_count*/3,
-                   /*kbm_toggle_key*/50,
-                   /*menu_keys*/{34, 35, 4, 38, 40, 37, 11, 45, 46, 48}, /*menu_key_count*/10,
-                   /*crosshair*/true,
+                   /*kbm_toggle_key*/50, /*crosshair*/true,
                    /*nrm_max_zoom*/30.0f, /*nrm_min_zoom*/0.5f, /*nrm_flatten*/false, /*nrm_pitch*/20.0f,
                    /*tp_min_zoom*/1.0f, /*tp_max_zoom*/3.5f, /*tp_pitch_speed*/1.0f,
                    /*tp_yaw_speed*/1.0f, /*tp_invert_pitch*/false, /*tp_eye_height*/0.0f,
@@ -70,18 +68,6 @@ static void parse_switchable(const char* v, int* modes, int& count) {
     if (n > 0) { for (int i = 0; i < n; i++) modes[i] = tmp[i]; count = n; }
 }
 
-// Parse a comma-separated list of key names/codes into an array of keycodes.
-static void parse_key(const char* v, int& out);   // fwd
-static void parse_keylist(const char* v, int* out, int& count, int cap) {
-    int tmp[32]; int n = 0;
-    char buf[256]; strncpy(buf, v, sizeof(buf) - 1); buf[sizeof(buf) - 1] = 0;
-    for (char* tok = strtok(buf, ",; "); tok && n < cap && n < 32; tok = strtok(nullptr, ",; ")) {
-        int k = -1; parse_key(tok, k);
-        if (k >= 0) { bool dup = false; for (int i = 0; i < n; i++) if (tmp[i] == k) dup = true; if (!dup) tmp[n++] = k; }
-    }
-    if (n > 0) { for (int i = 0; i < n; i++) out[i] = tmp[i]; count = n; }
-}
-
 // Map a physical key name to its macOS virtual keycode (layout-independent). Also accepts a raw
 // numeric keycode. Leaves `out` unchanged if unrecognised.
 static void parse_key(const char* v, int& out) {
@@ -125,7 +111,6 @@ void config_parse_string(const char* text, Config& cfg) {
                 else if (!strcmp(k, "kbm_default_mode") || !strcmp(k, "kbm_mode"))               parse_mode(v, cfg.kbm_default_mode);
                 else if (!strcmp(k, "switchable_modes")) parse_switchable(v, cfg.switchable_modes, cfg.switchable_count);
                 else if (!strcmp(k, "kbm_toggle_key"))  parse_key(v, cfg.kbm_toggle_key);
-                else if (!strcmp(k, "menu_keys"))       parse_keylist(v, cfg.menu_keys, cfg.menu_key_count, 16);
                 else if (!strcmp(k, "crosshair"))       parse_bool(v, cfg.crosshair);
                 else if (!strcmp(k, "nrm_max_zoom"))    parse_float_any(v, cfg.nrm_max_zoom);
                 else if (!strcmp(k, "nrm_min_zoom"))    parse_float_any(v, cfg.nrm_min_zoom);
@@ -232,14 +217,10 @@ Config load_config() {
                 "# Tip: don't use w/a/s/d - those move your character.\n"
                 "kbm_toggle_key = \"grave\"\n"
                 "\n"
-                "# Cursor freeing for UI panels. In third/first-person the cursor is locked to the aim\n"
-                "# reticle - but when you open a menu you need it back. BG3 has no readable \"panel open\"\n"
-                "# flag, so the mod watches the hotkeys you press to open panels: pressing one FREES the\n"
-                "# cursor; pressing the SAME key again (or Esc) re-locks it; pressing a DIFFERENT menu key\n"
-                "# switches panels and stays free. List the keys your game uses to open panels (inventory,\n"
-                "# journal, spellbook, character sheet, party overview, ...). These are BG3's stock\n"
-                "# bindings - if you rebound any, put your keys here. Names or raw keycodes both work.\n"
-                "menu_keys = \"i, p, h, j, k, l, b, n, m, tab\"\n"
+                "# Cursor freeing for UI panels: in third/first-person the cursor is locked to the aim\n"
+                "# reticle, but when you open a menu (inventory, journal, spellbook, ...) it is freed so\n"
+                "# you can click; pressing the same panel key again (or Esc) re-locks it. The panel\n"
+                "# hotkeys are read automatically from your in-game keybindings, so this needs no config.\n"
                 "\n"
                 "\n"
                 "# ============================================================================\n"
