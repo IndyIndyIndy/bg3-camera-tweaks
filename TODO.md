@@ -1,7 +1,8 @@
 # BG3MacCameraTweaks — TODO
 
-
 gibt es noch aspekte, die wir konfigurierbar machen sollten?
+
+cleanup
 
 ## Camera full-parity — bring "Native Camera Tweaks" to macOS (NEXT)
 Extend the config-patcher / hooks to match the most-downloaded camera mod. Each is a small RE

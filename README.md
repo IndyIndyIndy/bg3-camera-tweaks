@@ -105,6 +105,8 @@ your mode.
 | `*_invert_pitch`      | `false`    | `false`    | Invert vertical look.                                 |
 | `fp_hide_model`       | —          | `true`     | (first-person only) hide your own character's model.  |
 | `*_eye_height`        | `0.0`      | `0.07`     | Raise the eye/camera-target height (world units).     |
+| `tp_side_offset`      | `0.0`      | —          | (third-person only) shift the camera sideways for an over-the-shoulder view (`+`/`-` picks the shoulder). |
+| `*_click_move`        | `false`    | `false`    | Keep BG3's click-to-move; `false` disables it (you move with WASD). |
 
 ### Third-person / first-person controls
 
@@ -118,11 +120,14 @@ distance, third-person keeps the model and pulls the camera back (`tp_max_zoom`)
   direct-movement path while a mode is engaged (the engine steers, animates and network-syncs
   normally). The `kbm_toggle_key` cycles to the next mode.
 - **Aim reticle:** the cursor is locked to screen centre, so whatever is centred is what you hover
-  and left-click to interact with. `crosshair = true` keeps that centre cursor visible (it turns into
-  BG3's hand over interactables); `false` hides it. Your own centred character is excluded from cursor
+  and left-click to interact with. `crosshair = true` draws a crosshair reticle there (replacing BG3's
+  hand/arrow while aiming); `false` hides it. Your own centred character is excluded from cursor
   selection, so you never accidentally click/move-to yourself — and you can target objects/NPCs
   *directly in front of* your own body: the cursor pick ray is pushed past your character so whatever
   is centred behind you becomes the hit (see `tools/re_notes.md`).
+- **Click-to-move:** disabled by default in first/third-person (you move with WASD); a left-click on
+  empty ground won't walk you there, but interacting with objects/NPCs still works. Set
+  `fp_click_move` / `tp_click_move` to `true` to restore BG3's click-to-move.
 - **UI panels:** opening a panel with its hotkey (inventory, journal, spellbook, character sheet,
   map, party, …) frees the locked cursor so you can click; pressing the same hotkey again (or **Esc**)
   re-locks it, and pressing a different panel hotkey switches panels and stays free. The camera keeps

@@ -327,6 +327,14 @@ static const size_t kMoveAxisXOff  = 0x1394;  // config f32: scripted stick X
 static const size_t kMoveAxisYOff  = 0x1398;  // config f32: scripted stick Y
 static volatile int g_wasd = 0;               // bitmask: 1=W 2=A 4=S 8=D (physical keyCodes 13/0/1/2)
 
+// Click-to-move: BG3 walks the character to a clicked world position. In fp/tp we usually move with
+// WASD, so it's disabled by default (per mode). We conditionally skip ecl::CharacterTask_MoveTo's
+// input handler so the move task never gets a target; interaction with objects (other tasks) stays.
+static const uintptr_t kMoveToInputStatic = 0x103449124;  // ecl::CharacterTask_MoveTo::OnInputEvent
+extern "C" uint8_t* g_moveto_gateway = nullptr;
+static volatile bool g_fp_click_move = false, g_tp_click_move = false;  // from cfg
+static volatile bool g_block_click_move = false;   // set per frame: in fp/tp with click-move disabled
+
 static const float kFpPitchMin  = -60.0f;  // look up, well above the horizon (negative = upward)
 static const float kFpPitchMax  = 75.0f;   // steep / top-down (look down)
 
@@ -410,6 +418,8 @@ bool apply_value_tweaks(const Config& cfg) {
     g_fp_yaw_speed = fminf(10.0f, fmaxf(0.05f, cfg.fp_yaw_speed));
     g_fp_invert    = cfg.fp_invert_pitch;
     g_fp_hide_model = cfg.fp_hide_model;
+    g_fp_click_move = cfg.fp_click_move;
+    g_tp_click_move = cfg.tp_click_move;
     g_crosshair    = cfg.crosshair;
     g_tp_speed     = fminf(30.0f, fmaxf(0.05f, cfg.tp_pitch_speed));
     g_tp_yaw_speed = fminf(10.0f, fmaxf(0.05f, cfg.tp_yaw_speed));
@@ -574,6 +584,26 @@ static volatile float g_pick_ray_clear = 0.0f;      // metres to advance the ray
         "add sp, sp, #0x120\n"                            \
         "ret\n"
 
+// Conditional trampoline: call the handler; if it returns nonzero, SKIP the original and return 0
+// (suppress the hooked call); otherwise run the original. Used to block click-to-move on demand.
+#define BLOCK_TRAMPOLINE(handler, gwsym)                  \
+        "sub sp, sp, #0x60\n"                             \
+        "stp x0, x1, [sp, #0x00]\n" "stp x2, x3, [sp, #0x10]\n" \
+        "stp x4, x5, [sp, #0x20]\n" "stp x6, x7, [sp, #0x30]\n" \
+        "str x30, [sp, #0x40]\n"                          \
+        "bl " handler "\n"                                \
+        "mov x9, x0\n"                                    \
+        "ldp x0, x1, [sp, #0x00]\n" "ldp x2, x3, [sp, #0x10]\n" \
+        "ldp x4, x5, [sp, #0x20]\n" "ldp x6, x7, [sp, #0x30]\n" \
+        "ldr x30, [sp, #0x40]\n"                          \
+        "add sp, sp, #0x60\n"                             \
+        "cbz x9, 1f\n"                 /* handler said don't block → run original */ \
+        "mov x0, #0\n" "ret\n"         /* block: return 0 to the caller, skip original */ \
+        "1:\n"                                            \
+        "adrp x16, " gwsym "@PAGE\n"                      \
+        "ldr x16, [x16, " gwsym "@PAGEOFF]\n"             \
+        "br x16\n"
+
 // Input hook (first-person only). The right stick's vertical axis normally zooms; in first-person
 // we repurpose it to camera pitch (driven continuously by run_pitch_loop), so here we suppress the
 // zoom itself: on the zoom events (0x68 stick up / 0x69 stick down) we zero the stick magnitude in
@@ -691,6 +721,12 @@ __attribute__((naked)) static void s2w_entry() {
         "ldr x30, [sp, #0x20]\n"
         "add sp, sp, #0x40\n"
         "ret\n");
+}
+
+// Returns nonzero to suppress ecl::CharacterTask_MoveTo::OnInputEvent (blocking click-to-move).
+extern "C" int should_block_click_move() { return g_block_click_move ? 1 : 0; }
+__attribute__((naked)) static void moveto_entry() {
+    __asm__ volatile(BLOCK_TRAMPOLINE("_should_block_click_move", "_g_moveto_gateway"));
 }
 
 static bool cam_is_pcrel(uint32_t w) {
@@ -936,6 +972,7 @@ static void fp_release() {
     g_wasd = 0;
     g_pick_ignore_handle = 0;
     g_open_menu = 0;
+    g_block_click_move = false;
     set_mouse_capture(false);
     move_feed(g_config_root, false, 0.0f, 0.0f);
 }
@@ -1089,6 +1126,9 @@ extern "C" void on_camera_update(void* x0, void* x1, void* x2) {
     // Tactical camera (BG3's top-down combat overview, toggled with 'o') → step aside to the native
     // camera while it's active, like combat/dialog/menus do.
     bool engaged  = active && gcb && !g_menu_open && !g_tactical_on && fp_free_roam(gcb);
+    // Block BG3's click-to-move in free-roam fp/tp when disabled for that mode (you move with WASD).
+    g_block_click_move = engaged && ((mode == CAM_FIRST_PERSON && !g_fp_click_move) ||
+                                     (mode == CAM_THIRD_PERSON && !g_tp_click_move));
     bool look     = engaged && controllerMode;   // controller stick-look
     bool kbmLook  = engaged && !controllerMode;  // mouse/keyboard captured FPS look
     if (!kbmLook) g_open_menu = 0;               // panel tracking only meaningful during KBM look
@@ -1240,6 +1280,7 @@ static void bg3zoom_init() {
     cam_install_detour(kSetGameMenuOpenStatic, menuhook_entry, &g_menuhook_gateway);
     cam_install_detour(kChangeHoverStatic, hover_entry, &g_hover_gateway);       // null self as the hovered entity
     cam_install_detour(kScreenToWorldStatic, s2w_entry, &g_s2w_gateway);          // push pick ray past self
+    cam_install_detour(kMoveToInputStatic, moveto_entry, &g_moveto_gateway);      // optionally block click-to-move
     patch_nop_cbz(kMoveGateNopStatic, bg3.slide);  // defeat the controller-only gate on direct movement
 
     mouse_input_setup_once();   // NSEvent monitor for mouse-look deltas + the KBM toggle key

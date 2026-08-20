@@ -36,6 +36,7 @@ struct Config {
     bool  tp_invert_pitch;  // invert vertical look; default false
     float tp_eye_height;    // additive eye/camera-target height (world units); default 0.0
     float tp_side_offset;   // over-the-shoulder lateral camera offset (world units, +/-); default 0.0
+    bool  tp_click_move;    // allow BG3 click-to-move in third_person; default false (disabled)
 
     // first_person (ego): look + WASD, own model hidden, camera at eye distance.
     float fp_min_zoom;      // fixed min distance; default 0.1
@@ -45,6 +46,7 @@ struct Config {
     bool  fp_invert_pitch;  // invert vertical look; default false
     bool  fp_hide_model;    // hide the controlled character's own model; default true
     float fp_eye_height;    // additive eye-height raise (world units); default 0.0
+    bool  fp_click_move;    // allow BG3 click-to-move in first_person; default false (disabled)
 };
 
 Config config_defaults();
