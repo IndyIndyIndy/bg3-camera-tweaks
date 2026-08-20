@@ -168,6 +168,21 @@ reverts it live too.
 The mod writes a small log to `~/Library/Logs/BG3MacCameraTweaks.log`. On success you'll see the
 patched values and `Camera tweaks applied.`
 
+## Known limitations
+
+These only affect first-person / third-person; normal mode behaves like vanilla.
+
+- **Looting containers with the mouse.** In first/third-person the cursor is locked to the
+  screen centre (the aim reticle), so you can't move it over a container's item list to take
+  items one by one. Workaround: **press Space to auto-loot the whole container** (vanilla
+  behaviour, still works). There's no clean fix yet for picking individual items while the
+  cursor is captured.
+- **Interact / narrator subtitles in first-person.** The "narrator" text some objects show on
+  interaction is anchored in the world above your character's head, so in first-person it sits
+  above/outside the view (you can tilt the camera up to read it). Relocating it to a fixed spot
+  at the bottom of the screen was investigated but isn't feasible without disproportionate,
+  crash-prone reverse-engineering (see `tools/re_notes.md`). Third-person is unaffected.
+
 ## Tested on
 
 |                 |                                        |

@@ -218,3 +218,39 @@ above) — that's the approach that shipped.
   it (`+0x1e4` valid flag never stuck); the view is built from `+0xac`/`+0x164` via the arm.
 - Writing the pitch **curve** (`sub-block+0x160`) → works but goes through the engine's smoothing
   lerp (spline-weighted), causing lag + post-release drift. `SetRotation` bypasses it.
+
+## Overhead / interact-narrator subtitle relocation (investigated, SHELVED)
+Goal: in first-person, move the interact "narrator" subtitle (floats over the active character's
+head, only visible when looking up) to a fixed spot at the bottom of the screen. TP unaffected.
+Findings:
+- Entry point: `gui::DCOverheads::OnShowOverheadMessage(ls::ID const&, ecl::EFeedbackType, eoc::Text
+  const&, float dur, ...)` @ `0x10243325c`. **controlled character + `EFeedbackType == 3`** = the
+  narrator subtitle (an interact also fires a `feedback==4` overhead on the object entity). The
+  entity handle here matches our `g_controlled_handle`. This is a reliable trigger/discriminator.
+- The text is an `eoc::Text` format builder (not a plain string): `+0x0` data ptr, `+0x8` heap ptr
+  (loca/TranslatedString part), `+0x10` low32 = count/enum (6), rest `0xffff…`. The visible string is
+  resolved on demand via `ls::TranslatedString::Get` / `ls::TranslatedStringRepository::Get`
+  (@ `0x10654bf40`) from the loca handle — no readable string sits in the struct.
+- The positioned view-model is `gui::VMWorldText`: screen positions are stored **base @ +0x48/+0x4c**,
+  **top @ +0x68/+0x6c** (getters: `GetBaseScreenPosition` = `this+0x48`, `GetTopScreenPosition` =
+  `this+0x68`). Written per-frame in `gui::DCOverheads::Update(AnyView&, float)` @ `0x102424248`
+  (direct base-X `str` @ `0x102424a64` and `0x102424c48`; Y/other fields via a property-set+notify
+  helper @ `0x103845400`).
+Why every relocation lever failed:
+- `DCOverheads::GetEntityOverhead(id, bool)` @ `0x10242acd8` returns a per-entity container whose
+  pointer fields do NOT lead to the positioned `VMWorldText` (+0x48 stays 0; scanning its pointers
+  gives garbage floats).
+- `fn@0x10242ab00` (returns `x27`/the VM inside the Update loop) **allocates a fresh empty entry**
+  each call (side effect) when called from outside with `(this, &id)` — not a getter.
+- Reroute to the subtitle bar: `DCOverheads` has `CurrentSubtitle` @ `+0x8b8` (a `FixedString<24>` =
+  a **handle**, not free text) + duration @ `+0x8f0`; this is the dialogue-subtitle handle system,
+  can't be fed the narrator's overhead text.
+- Mid-loop hook to overwrite `x27+0x48…`: blocked — the write window is peppered with pc-relative
+  `adrp` (property-set sequences), so `cam_install_detour` can't relocate 4 clean instructions; it
+  would need an adrp/adr-fixup relocator. Plus the position is written across two branches and many
+  fields, and the coordinate units are unknown.
+- Projection source (`anchor+0x20`) is only *copied* inside Update (struct copy) — the actual
+  world→screen projection that fills it lives in a separate, unlocated function.
+Remaining options if revisited: (a) an adrp-fixup detour engine + multi-site coordinate overrides, or
+(b) draw the subtitle ourselves (resolve `eoc::Text` loca → a transparent always-on-top AppKit
+overlay window over the game). Both are their own mini-projects.
