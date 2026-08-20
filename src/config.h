@@ -16,6 +16,8 @@ struct Config {
     int switchable_modes[3];      // ordered cycle ring; the toggle advances through these
     int switchable_count;         // number of valid entries in switchable_modes (1..3)
     int kbm_toggle_key;           // physical keyCode of the mouse/keyboard cycle key; default 50
+    int menu_keys[16];            // keyCodes of the UI-panel hotkeys; pressing one frees the cursor
+    int menu_key_count;           // number of valid entries in menu_keys
 
     // In third/first-person on mouse/keyboard the cursor is locked to screen centre (aim reticle):
     // whatever's centred is what you hover/target, left-click interacts. crosshair keeps that centre

@@ -202,6 +202,13 @@ static volatile int g_cycle_count = 3;
 static volatile int g_mode_idx_controller = 0;   // controller's current index into g_cycle
 static volatile int g_mode_idx_kbm        = 0;   // mouse/keyboard's current index into g_cycle
 static volatile int g_kbm_toggle_key      = 50;  // physical keyCode of the KBM cycle key (cfg.kbm_toggle_key)
+// A UI panel opened by a menu hotkey (inventory/journal/…) frees the cursor. BG3 exposes no readable
+// "panel open" flag, so we track it from the hotkeys the player presses: g_open_menu holds which
+// menu key is currently open (0 = none). Same key again, or Esc, closes; a different menu key switches.
+static volatile int g_open_menu = 0;
+static int g_menu_keys[16] = {34, 35, 4, 38, 40, 37, 11, 45, 46, 48};  // keyCodes of the panel hotkeys
+static volatile int g_menu_key_count = 10;
+static bool is_menu_key(int kc) { for (int i = 0; i < g_menu_key_count; i++) if (g_menu_keys[i] == kc) return true; return false; }
 static volatile bool  g_fp_look            = false;   // controller stick-look active this frame (input hook gate)
 static volatile float g_fp_pitch      = 20.0f;  // current driven vertical angle, degrees
 // Per-mode look sensitivity (config storage).
@@ -288,6 +295,8 @@ bool apply_value_tweaks(const Config& cfg) {
     // Live tuning (read every tick so config edits apply live). The per-device CURRENT mode index is
     // owned at runtime (R3 / key cycle) and only reset from cfg when the cycle definition changes.
     g_kbm_toggle_key = cfg.kbm_toggle_key;
+    { int n = cfg.menu_key_count; if (n < 0) n = 0; if (n > 16) n = 16;
+      for (int i = 0; i < n; i++) g_menu_keys[i] = cfg.menu_keys[i]; g_menu_key_count = n; }
     {
         static int lastCycle[kMaxCycle] = {-1, -1, -1};
         static int lastCount = -1, lastDefC = -1, lastDefK = -1;
@@ -791,6 +800,7 @@ static void fp_release() {
     g_mouse_capture_want = false;
     g_wasd = 0;
     g_pick_ignore_handle = 0;
+    g_open_menu = 0;
     set_mouse_capture(false);
     move_feed(g_config_root, false, 0.0f, 0.0f);
 }
@@ -817,6 +827,13 @@ static void mouse_input_setup_once() {
                 if (down && !e.isARepeat && (int)e.keyCode == g_kbm_toggle_key) {  // cycle key (cfg.kbm_toggle_key)
                     cycle_advance(false);                       // advance mouse/keyboard to the next mode
                     log_line("kbm cycle key: -> mode %d (idx %d)", effective_mode(false), g_mode_idx_kbm);
+                }
+                // Track UI-panel open/close from the menu hotkeys (frees/re-locks the cursor). Pass the
+                // key through to BG3 (it does the actual opening); we only mirror the state.
+                if (down && !e.isARepeat) {
+                    int kc = (int)e.keyCode;
+                    if (is_menu_key(kc))      g_open_menu = (g_open_menu == kc) ? 0 : kc;  // same=close, else open/switch
+                    else if (kc == 53)        g_open_menu = 0;                              // Esc closes the panel
                 }
                 int bit = 0;  // physical WASD keyCodes
                 switch (e.keyCode) { case 13: bit = 1; break; case 0: bit = 2; break;
@@ -912,19 +929,25 @@ extern "C" void on_camera_update(void* x0, void* x1, void* x2) {
     bool engaged  = active && gcb && !g_menu_open && fp_free_roam(gcb);
     bool look     = engaged && controllerMode;   // controller stick-look
     bool kbmLook  = engaged && !controllerMode;  // mouse/keyboard captured FPS look
+    if (!kbmLook) g_open_menu = 0;               // panel tracking only meaningful during KBM look
+    // An open UI panel (tracked from the menu hotkeys) frees the cursor: no capture/warp/look/WASD.
+    bool kbmCapture = kbmLook && g_open_menu == 0;
     g_fp_look = look;                            // gates the controller input hook (zoom/yaw)
 
     // Cursor capture follows the mouse-look state (set_mouse_capture is idempotent).
-    g_mouse_capture_want = kbmLook;
-    set_mouse_capture(kbmLook);
+    g_mouse_capture_want = kbmCapture;
+    set_mouse_capture(kbmCapture);
     // Seed the pitch from the live angle on the rising edge of either look, so the view doesn't jump.
     static bool anyLookPrev = false;
     bool anyLook = look || kbmLook;
     if (anyLook && !anyLookPrev) g_fp_seed = true;
     anyLookPrev = anyLook;
 
+    // Keep driving the camera whenever a mode is engaged — even while a menu is open (cursor freed):
+    // with no mouse deltas accumulating, drive_mouselook re-asserts the current angle each frame, so
+    // the view holds instead of the engine pulling the pitch down. Warp only while actually capturing.
     if (look)         drive_pitch_tick(gcb, g_slide);
-    else if (kbmLook) { drive_mouselook(gcb, g_slide); warp_cursor_center(); }  // keep cursor centred (aim reticle)
+    else if (kbmLook) { drive_mouselook(gcb, g_slide); if (kbmCapture) warp_cursor_center(); }
     // Hide the model only in first-person; third-person keeps it visible (over-the-shoulder).
     model_hide_tick(engaged && mode == CAM_FIRST_PERSON && g_fp_hide_model, g_slide);
     // Exclude the controlled character from cursor picking in KBM look (it's centred under the
@@ -933,17 +956,17 @@ extern "C" void on_camera_update(void* x0, void* x1, void* x2) {
     // accidentally select/click/move-to your own (centred) character. (The cursor simply reports
     // "nothing" while centred on yourself; picking the object strictly behind you isn't reachable
     // through any stable engine lever — see tools/re_notes.md.)
-    g_pick_ignore_handle = kbmLook ? controlled_char_handle(g_slide) : 0;
+    g_pick_ignore_handle = kbmCapture ? controlled_char_handle(g_slide) : 0;
     // Push the cursor pick ray past the player so it hits the object in front. First-person: the
     // camera sits at the player, so ~1.2 m clears the capsule. Third-person: the camera is ~tp view
     // distance behind the player, so advance the near endpoint that far plus a capsule margin.
-    if (!kbmLook)                        g_pick_ray_clear = 0.0f;
+    if (!kbmCapture)                     g_pick_ray_clear = 0.0f;
     else if (mode == CAM_FIRST_PERSON)   g_pick_ray_clear = 1.2f;
     else                                 g_pick_ray_clear = g_tp_view_dist + 0.6f;
 
     // WASD → direct movement (mouse/keyboard first-person only). Build a 2D vector from the tracked
     // keys; the engine rotates it camera-relative and steers the character. Zero → the task stops.
-    if (kbmLook) {
+    if (kbmCapture) {
         int w = g_wasd;
         float ax = ((w & 8) ? 1.0f : 0.0f) - ((w & 2) ? 1.0f : 0.0f);   // D − A (strafe)
         float ay = ((w & 1) ? 1.0f : 0.0f) - ((w & 4) ? 1.0f : 0.0f);   // W − S (forward)
