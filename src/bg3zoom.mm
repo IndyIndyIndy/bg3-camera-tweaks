@@ -532,6 +532,15 @@ static const uintptr_t kDoPickRet2 = 0x1035cfbb4;   // return addr of DoPick's c
 extern "C" uint8_t* g_s2w_gateway = nullptr;
 static volatile float g_pick_ray_clear = 0.0f;      // metres to advance the ray origin (0 = off)
 
+// Dialogue: ecl::TimelineSystem::OnDialogStateComponentChanged fires when an entity's
+// eoc::dialog::StateComponent.m_IsInActiveDialog flips. We read the changed entity handle + new value
+// and, when it's the controlled character, set g_in_dialog so the mode disengages (free the cursor)
+// for the duration of the conversation — dialogue sets no camera flag we could otherwise read.
+static const uintptr_t kDialogStateChangedStatic = 0x10374a620;
+extern "C" uint8_t* g_dialog_gateway = nullptr;
+static volatile bool     g_in_dialog = false;
+static volatile uint64_t g_controlled_handle = 0;   // cached controlled-character entity handle
+
 
 
 // Save caller-clobberable regs, call handler, restore, tail-jump to the gateway (original code).
@@ -727,6 +736,19 @@ __attribute__((naked)) static void s2w_entry() {
 extern "C" int should_block_click_move() { return g_block_click_move ? 1 : 0; }
 __attribute__((naked)) static void moveto_entry() {
     __asm__ volatile(BLOCK_TRAMPOLINE("_should_block_click_move", "_g_moveto_gateway"));
+}
+
+// x1 = FieldChangeData&: [x1+8] = changed entity handle, [[x1+0x10]+1] = new m_IsInActiveDialog byte.
+extern "C" void on_dialog_state_changed(void* self, void* arg, void* unused) {
+    (void)self; (void)unused;
+    uint64_t handle = 0; uintptr_t comp = 0; uint8_t newval = 0;
+    if (!safe_read((uintptr_t)arg + 8, &handle, 8)) return;
+    if (!safe_read((uintptr_t)arg + 0x10, &comp, 8) || !comp) return;
+    if (!safe_read(comp + 1, &newval, 1)) return;
+    if (handle == g_controlled_handle) g_in_dialog = (newval != 0);
+}
+__attribute__((naked)) static void dialog_entry() {
+    __asm__ volatile(CAM_TRAMPOLINE("_on_dialog_state_changed", "_g_dialog_gateway"));
 }
 
 static bool cam_is_pcrel(uint32_t w) {
@@ -1095,6 +1117,10 @@ extern "C" void on_camera_update(void* x0, void* x1, void* x2) {
     bool controllerMode = controller_active(g_slide);
     int  mode = effective_mode(controllerMode);
     bool active = (mode == CAM_FIRST_PERSON || mode == CAM_THIRD_PERSON);
+    // Cache the controlled character's entity handle (for dialogue matching + pick exclusion); reset
+    // the dialogue flag if the character changed (party swap / reload) so it can't stick stale.
+    uint64_t curHandle = active ? controlled_char_handle(g_slide) : 0;
+    if (curHandle && curHandle != g_controlled_handle) { g_controlled_handle = curHandle; g_in_dialog = false; }
     // Pick the active look sensitivity for this mode (first_person vs third_person share the machinery).
     if (mode == CAM_FIRST_PERSON) { g_look_speed = g_fp_speed; g_look_yaw = g_fp_yaw_speed; g_look_invert = g_fp_invert; }
     else                          { g_look_speed = g_tp_speed; g_look_yaw = g_tp_yaw_speed; g_look_invert = g_tp_invert; }
@@ -1125,7 +1151,7 @@ extern "C" void on_camera_update(void* x0, void* x1, void* x2) {
     }
     // Tactical camera (BG3's top-down combat overview, toggled with 'o') → step aside to the native
     // camera while it's active, like combat/dialog/menus do.
-    bool engaged  = active && gcb && !g_menu_open && !g_tactical_on && fp_free_roam(gcb);
+    bool engaged  = active && gcb && !g_menu_open && !g_tactical_on && !g_in_dialog && fp_free_roam(gcb);
     // Block BG3's click-to-move in free-roam fp/tp when disabled for that mode (you move with WASD).
     g_block_click_move = engaged && ((mode == CAM_FIRST_PERSON && !g_fp_click_move) ||
                                      (mode == CAM_THIRD_PERSON && !g_tp_click_move));
@@ -1163,7 +1189,7 @@ extern "C" void on_camera_update(void* x0, void* x1, void* x2) {
     // accidentally select/click/move-to your own (centred) character. (The cursor simply reports
     // "nothing" while centred on yourself; picking the object strictly behind you isn't reachable
     // through any stable engine lever — see tools/re_notes.md.)
-    g_pick_ignore_handle = kbmCapture ? controlled_char_handle(g_slide) : 0;
+    g_pick_ignore_handle = kbmCapture ? g_controlled_handle : 0;
     // Push the cursor pick ray past the player so it hits the object in front. First-person: the
     // camera sits at the player, so ~1.2 m clears the capsule. Third-person: the camera is ~tp view
     // distance behind the player, so advance the near endpoint that far plus a capsule margin.
@@ -1281,6 +1307,7 @@ static void bg3zoom_init() {
     cam_install_detour(kChangeHoverStatic, hover_entry, &g_hover_gateway);       // null self as the hovered entity
     cam_install_detour(kScreenToWorldStatic, s2w_entry, &g_s2w_gateway);          // push pick ray past self
     cam_install_detour(kMoveToInputStatic, moveto_entry, &g_moveto_gateway);      // optionally block click-to-move
+    cam_install_detour(kDialogStateChangedStatic, dialog_entry, &g_dialog_gateway);  // free cursor during dialogue
     patch_nop_cbz(kMoveGateNopStatic, bg3.slide);  // defeat the controller-only gate on direct movement
 
     mouse_input_setup_once();   // NSEvent monitor for mouse-look deltas + the KBM toggle key

@@ -24,8 +24,8 @@ Fields within a sub-block:
 | min zoom distance             | `0x2c` | vanilla 3.5 / 4 / 0.5                                        |
 | pitch curve (4 control pts)   | `0x160`–`0x16c` | feeds the smoothed pitch path; NOT used for first-person |
 | lower pitch limit (2)         | `0x178` / `0x17c` |                                                    |
-| camera target offset — lateral | `0x64` (default) / `0x70` (controller) | horizontal; not used |
-| camera target offset — vertical | `0x68` (default) / `0x74` (controller) | **eye height** (`fp_eye_height` adds to it) |
+| camera target offset — lateral | `0x64` (default) / `0x70` (controller) | over-the-shoulder side shift (`tp_side_offset` adds to it) |
+| camera target offset — vertical | `0x68` (default) / `0x74` (controller) | **eye height** (`fp_eye_height` / `tp_eye_height` adds to it) |
 
 Config byte `config_root + 0x1362`: nonzero when a **special** camera (dialog/cinematic) is active.
 
@@ -85,6 +85,8 @@ Inline arm64 detour (LDR x16,#8 / BR x16 / .quad), pre- or post-update trampolin
 | `gui::ViewModelProvider::SetIsGameMenuOpen(this, short playerId, bool isOpen)` | `0x102a0fe4c` | capture ESC/pause-menu open flag (w2); release cursor / disengage while open |
 | `ecl::GameInput::ChangeHoveredItemChar(this, short, TPlayerInputData&, EntityRef*)` | `0x102fa1764` | null out self as the hovered entity (see cursor section) |
 | `rf::RenderView::ScreenToWorldPos(float, float, Vector3f&, Vector3f&, bool) const` | `0x1064239e0` | POST: advance the pick-ray near endpoint past the player (see cursor section) — MUST preserve w0 |
+| `ecl::CharacterTask_MoveTo::OnInputEvent(ls::InputEvent const&)` | `0x103449124` | conditional skip (BLOCK_TRAMPOLINE) — suppress click-to-move in free-roam fp/tp when `*_click_move` is off |
+| `ecl::TimelineSystem::OnDialogStateComponentChanged(FieldChangeData&)` | `0x10374a620` | read the changed entity + new `m_IsInActiveDialog` (`[x1+8]`=handle, `[[x1+0x10]+1]`=byte); set g_in_dialog for the controlled character → disengage during dialogue |
 
 ### Input event layout (`ls::InputEvent`, from OnInputEvent x2)
 `+0x00` event id; `+0x08`/`+0x0c` and `+0x14`/`+0x18` = stick magnitude (each duplicated).
@@ -154,6 +156,18 @@ PlayerProfiles/Public/inputconfig_p1.json` (a JSON of only the player's REBOUND 
 `TogglePartyCharacterView` (tab). Key names map to macOS keyCodes (letters/digits by position, `tab`,
 `fN`). Tactical/overview camera (`ToggleTacticalCamera`, default `o`) is tracked the same way and, while
 on, disengages the mode to the native camera (like combat/dialog). All hardcoded/auto — no toml config.
+
+Additional disengage trigger — **dialogue**: no camera flag reflects it, so hook
+`ecl::TimelineSystem::OnDialogStateComponentChanged` (fires on `eoc::dialog::StateComponent
+.m_IsInActiveDialog` changes); when the changed entity is the controlled character, mirror the new
+byte into `g_in_dialog` → disengage for the conversation. The controlled entity handle is cached each
+frame (`Char+0x28`) and compared to the change's `[x1+8]`.
+
+### Crosshair reticle (drawn cursor)
+BG3 drives its cursor via `-[NSCursor set]` (per frame while our warp generates mouse-moved events).
+We swizzle it: while aiming (captured) with `crosshair` on, substitute a drawn crosshair `NSCursor`;
+otherwise pass BG3's cursor through (and remember it). On the capture edge we force an immediate set so
+the crosshair<->BG3-cursor swap is instant (BG3 only re-sets on hover-change/click otherwise).
 
 ### SOLVED — "hover the object BEHIND the player" (ray-origin offset)
 The clean lever is the **pick ray**, not the entity. The KBM hover ray is built in
