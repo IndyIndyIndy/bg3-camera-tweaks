@@ -177,6 +177,9 @@ These only affect first-person / third-person; normal mode behaves like vanilla.
   items one by one. Workaround: **press Space to auto-loot the whole container** (vanilla
   behaviour, still works). There's no clean fix yet for picking individual items while the
   cursor is captured.
+- **Clicking the hotbar.** The bottom hotbar is clicked with the mouse, but the cursor is locked
+  to the centre in first/third-person, so you can't click its slots. Switch back to normal mode to
+  use the hotbar (any keyboard shortcuts you've bound to abilities still fire in any mode).
 - **Interact / narrator subtitles in first-person.** The "narrator" text some objects show on
   interaction is anchored in the world above your character's head, so in first-person it sits
   above/outside the view (you can tilt the camera up to read it). Relocating it to a fixed spot
