@@ -6,7 +6,9 @@
 #include <sys/stat.h>
 
 Config config_defaults() {
-    return Config{ /*controller_mode*/CAM_THIRD_PERSON, /*kbm_mode*/CAM_THIRD_PERSON, /*crosshair*/true,
+    return Config{ /*controller_default_mode*/CAM_THIRD_PERSON, /*kbm_default_mode*/CAM_THIRD_PERSON,
+                   /*switchable_modes*/{CAM_NORMAL, CAM_THIRD_PERSON, CAM_FIRST_PERSON}, /*switchable_count*/3,
+                   /*kbm_toggle_key*/50, /*crosshair*/true,
                    /*nrm_max_zoom*/0.0f, /*nrm_min_zoom*/0.0f, /*nrm_flatten*/false, /*nrm_pitch*/20.0f,
                    /*tp_min_zoom*/1.0f, /*tp_max_zoom*/3.5f, /*tp_pitch_speed*/1.0f,
                    /*tp_yaw_speed*/1.0f, /*tp_invert_pitch*/false, /*tp_eye_height*/0.0f,
@@ -50,6 +52,41 @@ static void parse_mode(const char* v, int& out) {
     // anything else: leave unchanged
 }
 
+// Parse a comma-separated list of mode names into cfg.switchable_modes / switchable_count. Unknown
+// tokens and duplicates are skipped. Leaves the config unchanged if nothing valid parses.
+static void parse_switchable(const char* v, int* modes, int& count) {
+    int tmp[3]; int n = 0;
+    char buf[128]; strncpy(buf, v, sizeof(buf) - 1); buf[sizeof(buf) - 1] = 0;
+    for (char* tok = strtok(buf, ",; "); tok && n < 3; tok = strtok(nullptr, ",; ")) {
+        int m = -1;
+        parse_mode(tok, m);
+        if (m < 0) continue;
+        bool dup = false;
+        for (int i = 0; i < n; i++) if (tmp[i] == m) dup = true;
+        if (!dup) tmp[n++] = m;
+    }
+    if (n > 0) { for (int i = 0; i < n; i++) modes[i] = tmp[i]; count = n; }
+}
+
+// Map a physical key name to its macOS virtual keycode (layout-independent). Also accepts a raw
+// numeric keycode. Leaves `out` unchanged if unrecognised.
+static void parse_key(const char* v, int& out) {
+    struct { const char* name; int code; } tbl[] = {
+        {"grave",50},{"backtick",50},{"tab",48},{"space",49},{"return",36},{"enter",36},
+        {"capslock",57},{"caps",57},{"leftbracket",33},{"rightbracket",30},{"backslash",42},
+        {"semicolon",41},{"quote",39},{"comma",43},{"period",47},{"slash",44},{"minus",27},{"equal",24},
+        {"f1",122},{"f2",120},{"f3",99},{"f4",118},{"f5",96},{"f6",97},{"f7",98},{"f8",100},
+        {"f9",101},{"f10",109},{"f11",103},{"f12",111},
+        {"q",12},{"w",13},{"e",14},{"r",15},{"t",17},{"y",16},{"u",32},{"i",34},{"o",31},{"p",35},
+        {"a",0},{"s",1},{"d",2},{"f",3},{"g",5},{"h",4},{"j",38},{"k",40},{"l",37},
+        {"z",6},{"x",7},{"c",8},{"v",9},{"b",11},{"n",45},{"m",46},
+        {"1",18},{"2",19},{"3",20},{"4",21},{"5",23},{"6",22},{"7",26},{"8",28},{"9",25},{"0",29},
+    };
+    for (auto& e : tbl) if (!strcasecmp(v, e.name)) { out = e.code; return; }
+    char* end = nullptr; long n = strtol(v, &end, 10);   // fall back to a raw numeric keycode
+    if (end != v && n >= 0 && n < 256) out = (int)n;
+}
+
 void config_parse_string(const char* text, Config& cfg) {
     if (!text) return;
     const char* p = text;
@@ -70,8 +107,10 @@ void config_parse_string(const char* text, Config& cfg) {
             // strip surrounding quotes on the value (mode names may be quoted)
             if (vend - v >= 2 && ((v[0]=='"' && vend[-1]=='"') || (v[0]=='\'' && vend[-1]=='\''))) { v[strlen(v)-1]=0; ++v; }
             if (*k && *v) {
-                if      (!strcmp(k, "controller_mode")) parse_mode(v, cfg.controller_mode);
-                else if (!strcmp(k, "kbm_mode"))        parse_mode(v, cfg.kbm_mode);
+                if      (!strcmp(k, "controller_default_mode") || !strcmp(k, "controller_mode")) parse_mode(v, cfg.controller_default_mode);
+                else if (!strcmp(k, "kbm_default_mode") || !strcmp(k, "kbm_mode"))               parse_mode(v, cfg.kbm_default_mode);
+                else if (!strcmp(k, "switchable_modes")) parse_switchable(v, cfg.switchable_modes, cfg.switchable_count);
+                else if (!strcmp(k, "kbm_toggle_key"))  parse_key(v, cfg.kbm_toggle_key);
                 else if (!strcmp(k, "crosshair"))       parse_bool(v, cfg.crosshair);
                 else if (!strcmp(k, "nrm_max_zoom"))    parse_float_any(v, cfg.nrm_max_zoom);
                 else if (!strcmp(k, "nrm_min_zoom"))    parse_float_any(v, cfg.nrm_min_zoom);
@@ -137,15 +176,23 @@ Config load_config() {
                 "# BG3MacCameraTweaks configuration.\n"
                 "# Edit and save while the game runs; changes apply within a second or two.\n"
                 "\n"
-                "# Camera mode per input device. BG3 switches input live (controller vs mouse/keyboard);\n"
-                "# each device gets its own mode. A runtime toggle flips the active device mode <-> vanilla:\n"
-                "# double-tap R3 (controller), or the toggle key (mouse/keyboard).\n"
+                "# Camera modes. BG3 switches the active input device live (controller vs mouse/keyboard);\n"
+                "# each device keeps its own current mode. Available modes:\n"
                 "#   normal        - BG3's usual camera + click-to-move; optional classic tweaks below\n"
                 "#   third_person  - over-the-shoulder action cam: stick/mouse look + WASD, model visible\n"
                 "#   first_person  - ego view: look + WASD, your own model hidden\n"
                 "# Combat, dialog and menus always fall back to BG3's normal cameras automatically.\n"
-                "controller_mode = \"third_person\"\n"
-                "kbm_mode        = \"third_person\"\n"
+                "\n"
+                "# The mode each device STARTS in (must be one of switchable_modes, else it's added):\n"
+                "controller_default_mode = \"third_person\"\n"
+                "kbm_default_mode        = \"third_person\"\n"
+                "# The ordered ring of modes the runtime toggle cycles through. Toggle = double-tap R3\n"
+                "# (controller) or kbm_toggle_key (mouse/keyboard); each press advances to the next.\n"
+                "switchable_modes = \"normal, third_person, first_person\"\n"
+                "# Physical key that cycles the mouse/keyboard mode. Names: grave (default, = backtick on\n"
+                "# US / '<' on German ISO), tab, f1-f12, letters, digits, ... or a raw macOS keycode.\n"
+                "# Avoid w/a/s/d (used for movement).\n"
+                "kbm_toggle_key = \"grave\"\n"
                 "\n"
                 "# In third/first-person on mouse/keyboard the cursor locks to screen centre (aim\n"
                 "# reticle): what's centred is what you hover/target; left-click interacts. crosshair\n"
@@ -193,5 +240,18 @@ Config load_config() {
         config_parse_string(buf, cfg);
     }
     config_apply_env(cfg);
+
+    // Normalize the cycle: never empty, and always able to reach each device's default mode. Append
+    // any default that isn't listed (so a runtime toggle can always return to where it started).
+    if (cfg.switchable_count < 1) {
+        cfg.switchable_modes[0] = cfg.controller_default_mode;
+        cfg.switchable_count = 1;
+    }
+    int wanted[2] = { cfg.controller_default_mode, cfg.kbm_default_mode };
+    for (int d = 0; d < 2; d++) {
+        bool present = false;
+        for (int i = 0; i < cfg.switchable_count; i++) if (cfg.switchable_modes[i] == wanted[d]) present = true;
+        if (!present && cfg.switchable_count < 3) cfg.switchable_modes[cfg.switchable_count++] = wanted[d];
+    }
     return cfg;
 }

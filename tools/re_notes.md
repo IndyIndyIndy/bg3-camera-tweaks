@@ -60,8 +60,18 @@ NSEvent monitor (physical keyCodes W=13/A=0/S=1/D=2) and consumed while captured
 Not memory-based: an `NSEvent` local monitor (added on the main thread) accumulates `deltaX/deltaY`
 while captured; `CGAssociateMouseAndMouseCursorPosition(false)` + `CGDisplayHideCursor` capture/hide
 the cursor. Each frame the deltas drive yaw (`GameCameraBehavior+0xac`) and pitch (`+0x164`) via
-`SetRotation`. Toggle key = physical keyCode 50 (backtick US / `<` German ISO). Frameworks: AppKit,
+`SetRotation`. The mode-cycle key is configurable (`kbm_toggle_key`, a physical keyCode resolved from
+a name table in config.cpp; default 50 = backtick US / `<` German ISO). Frameworks: AppKit,
 CoreGraphics.
+
+### Runtime mode cycle
+Each device (controller / KBM) holds a current index into a configurable ring `switchable_modes`
+(g_cycle / g_cycle_count in bg3zoom.mm). The toggle advances the active device to the next entry
+(wrapping): controller = R3 double-tap (GameController poll loop), KBM = `kbm_toggle_key` (NSEvent
+monitor). `controller_default_mode` / `kbm_default_mode` (legacy aliases: `controller_mode` /
+`kbm_mode`) set the start index; config.cpp guarantees each default is present in the ring. The index
+is only reset from config when the ring/default definition changes (not on every live re-read), so
+runtime switching survives config polling.
 
 ## First-person (function hooks + engine calls)
 

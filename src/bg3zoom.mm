@@ -190,15 +190,18 @@ static bool set_field(uintptr_t addr, float value, const char* what, size_t sub_
 }
 
 // --- camera mode state ---------------------------------------------------------------------
-// Each input device (controller / mouse+keyboard) has a configured camera mode (vanilla,
-// third_person, first_person). BG3 switches the active device live (read via kControllerActiveGlobal).
-// A runtime toggle (R3 for the pad, a key for KBM) suspends the active device's mode to vanilla and
-// back. third_person and first_person share the same look+WASD machinery; they differ in camera
-// distance (tp_* vs fp_*) and whether the controlled character's model is hidden (first_person only).
-static volatile int   g_cfg_mode_controller = CAM_THIRD_PERSON;  // configured mode (set from cfg)
-static volatile int   g_cfg_mode_kbm        = CAM_THIRD_PERSON;
-static volatile bool  g_suspend_controller  = false;  // R3 toggle -> force vanilla
-static volatile bool  g_suspend_kbm         = false;  // key toggle -> force vanilla
+// Each input device (controller / mouse+keyboard) cycles through a configurable list of camera modes
+// (switchable_modes, e.g. normal,third_person,first_person). BG3 switches the active device live (read
+// via kControllerActiveGlobal). A runtime toggle advances the active device to the NEXT mode in the
+// cycle: R3 double-tap for the pad, a configurable key for KBM. Each device starts on its configured
+// default (controller_default_mode / kbm_default_mode). third_person and first_person share the same
+// look+WASD machinery; they differ in camera distance (tp_* vs fp_*) and model hiding (first_person).
+static const int kMaxCycle = 3;
+static volatile int g_cycle[kMaxCycle] = {CAM_NORMAL, CAM_THIRD_PERSON, CAM_FIRST_PERSON};  // the mode ring
+static volatile int g_cycle_count = 3;
+static volatile int g_mode_idx_controller = 0;   // controller's current index into g_cycle
+static volatile int g_mode_idx_kbm        = 0;   // mouse/keyboard's current index into g_cycle
+static volatile int g_kbm_toggle_key      = 50;  // physical keyCode of the KBM cycle key (cfg.kbm_toggle_key)
 static volatile bool  g_fp_look            = false;   // controller stick-look active this frame (input hook gate)
 static volatile float g_fp_pitch      = 20.0f;  // current driven vertical angle, degrees
 // Per-mode look sensitivity (config storage).
@@ -240,11 +243,20 @@ static bool controller_active(intptr_t slide) {
     if (!safe_read(kControllerActiveGlobal + (uintptr_t)slide, &v, 1)) return false;
     return v != 0;
 }
-// The effective camera mode for the given device, honoring the runtime suspend toggle.
+// The effective camera mode for the given device = the mode at its current cycle index.
 static int effective_mode(bool controllerMode) {
-    int m       = controllerMode ? g_cfg_mode_controller : g_cfg_mode_kbm;
-    bool susp   = controllerMode ? g_suspend_controller  : g_suspend_kbm;
-    return susp ? CAM_NORMAL : m;
+    int cnt = g_cycle_count;
+    if (cnt < 1) return CAM_NORMAL;
+    int idx = controllerMode ? g_mode_idx_controller : g_mode_idx_kbm;
+    if (idx < 0 || idx >= cnt) idx = 0;
+    return g_cycle[idx];
+}
+// Advance the given device to the next mode in the cycle (the runtime toggle).
+static void cycle_advance(bool controllerMode) {
+    int cnt = g_cycle_count;
+    if (cnt < 1) return;
+    if (controllerMode) g_mode_idx_controller = (g_mode_idx_controller + 1) % cnt;
+    else                g_mode_idx_kbm        = (g_mode_idx_kbm + 1) % cnt;
 }
 
 bool apply_value_tweaks(const Config& cfg) {
@@ -273,10 +285,31 @@ bool apply_value_tweaks(const Config& cfg) {
         g_orig_captured = true;
     }
 
-    // Live tuning + configured modes (read every tick so config edits apply live). The runtime
-    // suspend toggles are owned at runtime (R3 / key) and are NOT set from cfg here.
-    g_cfg_mode_controller = cfg.controller_mode;
-    g_cfg_mode_kbm        = cfg.kbm_mode;
+    // Live tuning (read every tick so config edits apply live). The per-device CURRENT mode index is
+    // owned at runtime (R3 / key cycle) and only reset from cfg when the cycle definition changes.
+    g_kbm_toggle_key = cfg.kbm_toggle_key;
+    {
+        static int lastCycle[kMaxCycle] = {-1, -1, -1};
+        static int lastCount = -1, lastDefC = -1, lastDefK = -1;
+        bool changed = (cfg.switchable_count != lastCount)
+                    || (cfg.controller_default_mode != lastDefC) || (cfg.kbm_default_mode != lastDefK);
+        for (int i = 0; i < cfg.switchable_count && !changed; i++)
+            if (cfg.switchable_modes[i] != lastCycle[i]) changed = true;
+        if (changed) {
+            int cnt = cfg.switchable_count > 0 ? cfg.switchable_count : 1;
+            if (cnt > kMaxCycle) cnt = kMaxCycle;
+            for (int i = 0; i < cnt; i++) g_cycle[i] = cfg.switchable_modes[i];
+            g_cycle_count = cnt;
+            // Start each device on its configured default (config.cpp guarantees it's in the cycle).
+            int ic = 0, ik = 0;
+            for (int i = 0; i < cnt; i++) { if (cfg.switchable_modes[i] == cfg.controller_default_mode) ic = i; }
+            for (int i = 0; i < cnt; i++) { if (cfg.switchable_modes[i] == cfg.kbm_default_mode) ik = i; }
+            g_mode_idx_controller = ic;
+            g_mode_idx_kbm        = ik;
+            for (int i = 0; i < kMaxCycle; i++) lastCycle[i] = i < cnt ? cfg.switchable_modes[i] : -1;
+            lastCount = cnt; lastDefC = cfg.controller_default_mode; lastDefK = cfg.kbm_default_mode;
+        }
+    }
     g_fp_speed     = fminf(30.0f, fmaxf(0.05f, cfg.fp_pitch_speed));
     g_fp_yaw_speed = fminf(10.0f, fmaxf(0.05f, cfg.fp_yaw_speed));
     g_fp_invert    = cfg.fp_invert_pitch;
@@ -763,7 +796,7 @@ static void fp_release() {
 }
 
 // Install (once) an NSEvent monitor on the main thread: accumulate mouse deltas while captured,
-// track WASD, and toggle mouse/keyboard first-person on the toggle key (keyCode 50), like R3.
+// track WASD, and advance the mouse/keyboard mode cycle on the configured toggle key, like R3.
 static void mouse_input_setup_once() {
     static bool done = false;
     if (done) return; done = true;
@@ -781,9 +814,9 @@ static void mouse_input_setup_once() {
             NSEventType t = e.type;
             if (t == NSEventTypeKeyDown || t == NSEventTypeKeyUp) {
                 bool down = (t == NSEventTypeKeyDown);
-                if (down && !e.isARepeat && e.keyCode == 50) {  // toggle: backtick (US) / '<' (German ISO)
-                    g_suspend_kbm = !g_suspend_kbm;             // mouse/keyboard mode <-> vanilla
-                    log_line("toggle key: kbm %s", g_suspend_kbm ? "-> vanilla" : "-> mode");
+                if (down && !e.isARepeat && (int)e.keyCode == g_kbm_toggle_key) {  // cycle key (cfg.kbm_toggle_key)
+                    cycle_advance(false);                       // advance mouse/keyboard to the next mode
+                    log_line("kbm cycle key: -> mode %d (idx %d)", effective_mode(false), g_mode_idx_kbm);
                 }
                 int bit = 0;  // physical WASD keyCodes
                 switch (e.keyCode) { case 13: bit = 1; break; case 0: bit = 2; break;
@@ -946,12 +979,12 @@ static void run_pitch_loop() {
                 if (gp.rightThumbstickButton && gp.rightThumbstickButton.pressed) r3 = true;
             }
 
-            // Double-tap R3 toggles the CONTROLLER first-person at runtime (R3 is a controller button).
+            // Double-tap R3 advances the CONTROLLER through the mode cycle (R3 is a controller button).
             if (r3 && !prevR3) {                     // press edge = one tap
-                if (tapWindow > 0) {                 // second tap in time → toggle mode <-> vanilla
+                if (tapWindow > 0) {                 // second tap in time → next mode in the cycle
                     tapWindow = 0;
-                    g_suspend_controller = !g_suspend_controller;
-                    log_line("R3 double-tap: controller %s", g_suspend_controller ? "-> vanilla" : "-> mode");
+                    cycle_advance(true);
+                    log_line("R3 double-tap: controller -> mode %d (idx %d)", effective_mode(true), g_mode_idx_controller);
                 } else {
                     tapWindow = 25;                  // ~0.4 s to land the second tap
                 }
@@ -995,11 +1028,10 @@ static void bg3zoom_init() {
     using namespace bg3zoom;
 
     Config cfg = load_config();
-    g_cfg_mode_controller = cfg.controller_mode;   // runtime suspend toggles override these live
-    g_cfg_mode_kbm        = cfg.kbm_mode;
-    static const char* kModeName[] = { "vanilla", "third_person", "first_person", "?" };
-    log_line("BG3MacCameraTweaks 0.8  controller=%s kbm=%s  tp_zoom=%.2f..%.2f fp_zoom=%.2f..%.2f",
-             kModeName[cfg.controller_mode & 3], kModeName[cfg.kbm_mode & 3],
+    // The mode cycle + per-device start index are initialized on the first apply_value_tweaks tick.
+    static const char* kModeName[] = { "normal", "third_person", "first_person", "?" };
+    log_line("BG3MacCameraTweaks 0.9  controller_default=%s kbm_default=%s  tp_zoom=%.2f..%.2f fp_zoom=%.2f..%.2f",
+             kModeName[cfg.controller_default_mode & 3], kModeName[cfg.kbm_default_mode & 3],
              cfg.tp_min_zoom, cfg.tp_max_zoom, cfg.fp_min_zoom, cfg.fp_max_zoom);
 
     ImageInfo bg3 = find_main_executable();

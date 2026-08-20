@@ -8,10 +8,14 @@ enum CamMode {
 };
 
 struct Config {
-    // Which camera mode each input device uses. BG3 switches input device live (controller vs
-    // mouse/keyboard); each gets its own mode. A runtime toggle (R3 / key) flips mode <-> normal.
-    int controller_mode;    // CamMode; default CAM_THIRD_PERSON
-    int kbm_mode;           // CamMode; default CAM_THIRD_PERSON
+    // Each input device starts in its default mode and can be cycled at runtime through
+    // switchable_modes (R3 double-tap on the pad, kbm_toggle_key on mouse/keyboard). BG3 switches the
+    // active input device live (controller vs mouse/keyboard); each device keeps its own current mode.
+    int controller_default_mode;  // CamMode the controller starts in; default CAM_THIRD_PERSON
+    int kbm_default_mode;         // CamMode mouse/keyboard starts in; default CAM_THIRD_PERSON
+    int switchable_modes[3];      // ordered cycle ring; the toggle advances through these
+    int switchable_count;         // number of valid entries in switchable_modes (1..3)
+    int kbm_toggle_key;           // physical keyCode of the mouse/keyboard cycle key; default 50
 
     // In third/first-person on mouse/keyboard the cursor is locked to screen centre (aim reticle):
     // whatever's centred is what you hover/target, left-click interacts. crosshair keeps that centre

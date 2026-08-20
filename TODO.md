@@ -1,5 +1,12 @@
 # BG3MacCameraTweaks — TODO
 
+
+wichtig: wenn ich in fp/tp-mode einen dialog starte oder das inventar (oder irgendwelche anderen menüs) öffne, ist der cursor immer noch locked im zentrum - da muss der cursor immer überall freigegeben werden. 
+auch wenn ein kampf startet. und sobald wir wieder in den normalen "travel"-mode wechseln, wird der cursor wieder fixiert im zentrum.
+
+
+gibt es noch aspekte, die wir konfigurierbar machen sollten?
+
 crosshair
 
 ## Camera full-parity — bring "Native Camera Tweaks" to macOS (NEXT)

@@ -59,24 +59,31 @@ A config file is created automatically on first launch at:
 (Set `$BG3MODS_HOME` to relocate the shared mods folder; a config from the former
 `BG3MacZoom` folder is migrated here automatically on first run.)
 
-Every option is documented inline in the file. Pick a **camera mode per input device** — BG3 switches
-between controller and mouse/keyboard live, and each gets its own mode:
-
-| Option            | Default          | What it does                                                        |
-|-------------------|------------------|--------------------------------------------------------------------|
-| `controller_mode` | `"third_person"` | Mode while a controller is the active input.                       |
-| `kbm_mode`        | `"third_person"` | Mode while mouse/keyboard is active.                               |
-
-Each can be `"normal"`, `"third_person"` or `"first_person"`:
+Every option is documented inline in the file. There are three camera **modes**:
 
 - **normal** — BG3's usual camera and click-to-move, with optional classic tweaks (below).
 - **third_person** — over-the-shoulder action cam: stick/mouse look + WASD movement, model visible.
 - **first_person** — ego view: look + WASD, your own character model hidden.
 
+BG3 switches between controller and mouse/keyboard live, and each device keeps its own current mode.
+Each device **starts** in its default and you **cycle** through a configurable ring of modes at runtime:
+
+| Option                    | Default                              | What it does                                             |
+|---------------------------|--------------------------------------|----------------------------------------------------------|
+| `controller_default_mode` | `"third_person"`                     | Mode the controller starts in.                           |
+| `kbm_default_mode`        | `"third_person"`                     | Mode mouse/keyboard starts in.                           |
+| `switchable_modes`        | `"normal, third_person, first_person"` | Ordered ring the runtime toggle cycles through.        |
+| `kbm_toggle_key`          | `"grave"`                            | Key that cycles the mouse/keyboard mode.                 |
+
+The runtime toggle advances the active device to the **next mode in `switchable_modes`** (wrapping):
+double-tap **R3** on the controller, or press **`kbm_toggle_key`** on mouse/keyboard. That key is a
+physical key name — `grave` (default; backtick `` ` `` on US, the `<` key next to Z/Y on German ISO),
+`tab`, `f1`–`f12`, letters, digits, … (or a raw macOS keycode); avoid W/A/S/D (used for movement). A
+default mode not listed in `switchable_modes` is appended automatically so it stays reachable.
+(`controller_mode` / `kbm_mode` are still accepted as legacy aliases for the two default-mode keys.)
+
 Combat, dialog and menus always fall back to BG3's normal cameras automatically; free-roam re-engages
-your mode. A runtime toggle flips the active device's mode **↔ normal**: double-tap **R3** on the
-controller, or the **toggle key** on mouse/keyboard (physical keyCode 50 — backtick `` ` `` on US,
-the `<` key next to Z/Y on German ISO).
+your mode.
 
 **normal-mode tweaks** (classic camera; `0` / `false` = untouched vanilla):
 
@@ -105,11 +112,11 @@ Both action modes use the same controls; first-person additionally hides your mo
 distance, third-person keeps the model and pulls the camera back (`tp_max_zoom`).
 
 - **Controller:** the right stick's **vertical** axis looks up/down (drives camera pitch instantly);
-  **horizontal** turns. The left stick moves as usual. Double-tap **R3** to drop to normal and back.
+  **horizontal** turns. The left stick moves as usual. Double-tap **R3** to cycle to the next mode.
 - **Mouse/keyboard:** captured **FPS mouse-look** — the mouse looks around and **WASD** moves your
   character (camera-relative). BG3 has no native keyboard strafing, so the mod feeds the engine's own
   direct-movement path while a mode is engaged (the engine steers, animates and network-syncs
-  normally). The toggle key drops to normal and back.
+  normally). The `kbm_toggle_key` cycles to the next mode.
 - **Aim reticle:** the cursor is locked to screen centre, so whatever is centred is what you hover
   and left-click to interact with. `crosshair = true` keeps that centre cursor visible (it turns into
   BG3's hand over interactables); `false` hides it. Your own centred character is excluded from cursor
@@ -121,8 +128,9 @@ distance, third-person keeps the model and pulls the camera back (`tp_max_zoom`)
 - Opening the **ESC/pause menu** (or any modal UI), and combat/dialog, release the cursor and fall
   back to BG3's normal camera; returning to free-roam re-engages your mode.
 
-All `nrm_*` / `tp_*` / `fp_*` tuning values are live-tweakable. The two `*_mode` selectors set the
-startup mode per device; use R3 / the toggle key to flip to normal and back at runtime.
+All `nrm_*` / `tp_*` / `fp_*` tuning values are live-tweakable. `controller_default_mode` /
+`kbm_default_mode` set the startup mode per device; `switchable_modes` defines the ring and R3 /
+`kbm_toggle_key` cycle through it at runtime.
 
 ### Tweak it live
 
@@ -200,10 +208,11 @@ one instruction and feeds a scripted, camera-relative stick vector through the c
 character normally — no controller-mode spoof, so the HUD stays mouse/keyboard.
 
 The active input device is read from an engine global that flips live between controller and
-mouse/keyboard, so each device's configured mode (`controller_mode` / `kbm_mode`) engages
-independently. Controller look reads the right stick via Apple's GameController framework (R3 double-tap toggles it);
+mouse/keyboard, so each device's current mode (started from `controller_default_mode` /
+`kbm_default_mode`, cycled through `switchable_modes`) engages independently. Controller look reads
+the right stick via Apple's GameController framework (R3 double-tap cycles the mode);
 mouse/keyboard look uses an `NSEvent` monitor for mouse deltas with the cursor captured/hidden via
-CoreGraphics (a toggle key flips it). Every read/write is guarded (`safe_read` + plausibility) so a
+CoreGraphics (`kbm_toggle_key` cycles it). Every read/write is guarded (`safe_read` + plausibility) so a
 wrong offset degrades to a no-op rather than a crash. All reverse-engineered offsets and functions
 are recorded in `tools/re_notes.md`.
 
