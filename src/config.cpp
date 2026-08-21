@@ -27,7 +27,8 @@ Config config_defaults() {
                    /*tp_fov*/0.0f, /*fp_fov*/55.0f, /*look_smoothing*/0.0f,
                    /*nrm_free_pitch*/true, /*nrm_pitch_key*/17 /* 't' */,
                    /*free_mouse_key*/58 /* left Option */, /*free_mouse_toggle*/false,
-                   /*free_mouse_wasd_exit*/true };
+                   /*free_mouse_wasd_exit*/true,
+                   /*nrm_fov*/0.0f, /*key_normal*/0, /*key_third_person*/0, /*key_first_person*/0 };
 }
 
 static void trim(char*& s, char*& end) {
@@ -99,7 +100,15 @@ static void parse_key(const char* v, int& out) {
         {"control",59},{"ctrl",59},{"leftcontrol",59},{"lctrl",59},{"rightcontrol",62},{"rctrl",62},
         {"command",55},{"cmd",55},{"leftcommand",55},{"lcmd",55},
         {"shift",56},{"leftshift",56},{"lshift",56},{"rightshift",60},{"rshift",60},
+        // mouse buttons, encoded as 1000 + macOS buttonNumber. Left/right (0/1) stay for gameplay;
+        // the usable ones are middle (2) and the side back/next buttons (typically 3 / 4).
+        {"mousemiddle",1002},{"middlemouse",1002},{"mouseback",1003},{"mousenext",1004},{"mouseforward",1004},
     };
+    // generic "mouseN" → 1000 + N (N is the raw macOS buttonNumber; handy if a mouse reports unusual ones)
+    if (!strncasecmp(v, "mouse", 5)) {
+        char* end = nullptr; long b = strtol(v + 5, &end, 10);
+        if (end != v + 5 && *end == 0 && b >= 0 && b < 32) { out = 1000 + (int)b; return; }
+    }
     for (auto& e : tbl) if (!strcasecmp(v, e.name)) { out = e.code; return; }
     char* end = nullptr; long n = strtol(v, &end, 10);   // fall back to a raw numeric keycode
     if (end != v && n >= 0 && n < 256) out = (int)n;
@@ -167,6 +176,10 @@ void config_parse_string(const char* text, Config& cfg) {
                 else if (!strcmp(k, "free_mouse_key"))  parse_key(v, cfg.free_mouse_key);
                 else if (!strcmp(k, "free_mouse_mode"))  cfg.free_mouse_toggle = strcasecmp(v, "toggle") == 0;
                 else if (!strcmp(k, "free_mouse_wasd_exit")) parse_bool(v, cfg.free_mouse_wasd_exit);
+                else if (!strcmp(k, "nrm_fov"))          parse_float_any(v, cfg.nrm_fov);
+                else if (!strcmp(k, "key_normal"))       parse_key(v, cfg.key_normal);
+                else if (!strcmp(k, "key_third_person")) parse_key(v, cfg.key_third_person);
+                else if (!strcmp(k, "key_first_person")) parse_key(v, cfg.key_first_person);
                 else if (!strcmp(k, "tp_min_zoom"))     parse_float(v, cfg.tp_min_zoom);
                 else if (!strcmp(k, "tp_max_zoom"))     parse_float(v, cfg.tp_max_zoom);
                 else if (!strcmp(k, "tp_pitch_speed"))  parse_float(v, cfg.tp_pitch_speed);
@@ -241,6 +254,11 @@ Config load_config() {
                 "# updates within a second or two. Great for dialing in values by feel.\n"
                 "# Lines starting with '#' are comments. Text values go in \"quotes\", numbers and\n"
                 "# true/false do not. Delete this file to regenerate it with these defaults.\n"
+                "#\n"
+                "# Any *_key / key_* option takes a key name (letters, digits, f1-f12, tab, grave, ...),\n"
+                "# a modifier (option/alt, control/ctrl, command, shift, left/right variants), OR a mouse\n"
+                "# button (mousemiddle / mouseback / mousenext, or mouse2..mouse6 by macOS button number).\n"
+                "# The mod can bind the side back/next buttons individually, which BG3's own bindings can't.\n"
                 "\n"
                 "\n"
                 "# ============================================================================\n"
@@ -278,6 +296,12 @@ Config load_config() {
                 "# Tip: don't use w/a/s/d - those move your character.\n"
                 "kbm_toggle_key = \"grave\"\n"
                 "\n"
+                "# Optional: jump the mouse/keyboard device STRAIGHT to a mode with one key (instead of\n"
+                "# cycling). Handy to pop to normal for the hotbar/looting and back. Empty = unbound.\n"
+                "key_normal       = \"\"\n"
+                "key_third_person = \"\"\n"
+                "key_first_person = \"\"\n"
+                "\n"
                 "# Cursor freeing for UI panels: in third/first-person the cursor is locked to the aim\n"
                 "# reticle, but when you open a menu (inventory, journal, spellbook, ...) it is freed so\n"
                 "# you can click; pressing the same panel key again (or Esc) re-locks it. The panel\n"
@@ -306,8 +330,10 @@ Config load_config() {
                 "# Free-mouse hold key: HOLD it (in first/third-person) to unlock the aim cursor so you\n"
                 "# can move it freely and click things the locked reticle can't reach - container item\n"
                 "# lists, the hotbar, UI. The camera holds still while you hold it; let go to re-lock and\n"
-                "# aim again. Accepts a key name including modifiers: option/alt, control/ctrl, command,\n"
-                "# shift (and left/right variants, e.g. rightoption), or any letter/digit.\n"
+                "# aim again. Accepts a key name including modifiers (option/alt, control/ctrl, command,\n"
+                "# shift, left/right variants), any letter/digit, OR a mouse button: mousemiddle,\n"
+                "# mouseback, mousenext (BG3 can't bind the side buttons separately, but this mod can;\n"
+                "# if a side button doesn't respond, try mouse2..mouse6 to find its number).\n"
                 "free_mouse_key = \"option\"   # left Option (⌥), between Control and Command\n"
                 "# How the free-mouse key behaves: \"hold\" (free only while held) or \"toggle\" (tap on/off).\n"
                 "free_mouse_mode = \"hold\"\n"
@@ -364,6 +390,9 @@ Config load_config() {
                 "# The key you HOLD to drag-tilt. Accepts a key name (letters, digits, f1-f12, tab,\n"
                 "# grave, ...). Pick one you don't need during play - it's swallowed while held.\n"
                 "nrm_pitch_key  = \"t\"\n"
+                "\n"
+                "# Field of view in normal mode, in degrees (0 = leave BG3's default ≈ 45; higher = wider).\n"
+                "nrm_fov = 0\n"
                 "\n"
                 "\n"
                 "# ============================================================================\n"

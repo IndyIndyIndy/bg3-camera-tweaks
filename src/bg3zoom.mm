@@ -209,6 +209,7 @@ static volatile int g_cycle[kMaxCycle] = {CAM_NORMAL, CAM_THIRD_PERSON, CAM_FIRS
 static volatile int g_cycle_count = 3;
 static volatile int g_mode_idx_controller = 0;   // controller's current index into g_cycle
 static volatile int g_mode_idx_kbm        = 0;   // mouse/keyboard's current index into g_cycle
+static volatile int g_key_normal = 0, g_key_third_person = 0, g_key_first_person = 0;  // direct-mode keys (0 = unbound)
 static volatile int g_kbm_toggle_key      = 50;  // physical keyCode of the KBM cycle key (cfg.kbm_toggle_key)
 // A UI panel opened by a menu hotkey (inventory/journal/…) frees the cursor. BG3 exposes no readable
 // "panel open" flag, so we track it from the hotkeys the player presses: g_open_menu holds which
@@ -390,6 +391,14 @@ static void cycle_advance(bool controllerMode) {
     else                g_mode_idx_kbm        = (g_mode_idx_kbm + 1) % cnt;
 }
 
+// Jump the mouse/keyboard device straight to `mode` (a direct-mode key). No-op if the mode isn't in
+// the switchable ring, or while the tactical camera is up (same guard as cycle_advance).
+static void set_kbm_mode(int mode) {
+    if (g_tactical_on) return;
+    for (int i = 0; i < g_cycle_count; i++)
+        if (g_cycle[i] == mode) { g_mode_idx_kbm = i; return; }
+}
+
 static void update_crosshair_from_cfg(const Config& cfg);   // defined with the crosshair code below
 
 bool apply_value_tweaks(const Config& cfg) {
@@ -467,6 +476,7 @@ bool apply_value_tweaks(const Config& cfg) {
     if (lastFmToggle != (int)cfg.free_mouse_toggle) { g_free_mouse = false; lastFmToggle = (int)cfg.free_mouse_toggle; }
     g_free_mouse_toggle = cfg.free_mouse_toggle;
     g_free_mouse_wasd_exit = cfg.free_mouse_wasd_exit;
+    g_key_normal = cfg.key_normal; g_key_third_person = cfg.key_third_person; g_key_first_person = cfg.key_first_person;
     g_mouse_sens    = clampf(cfg.mouse_sensitivity, 0.05f, 20.0f);
     g_ctrl_look     = clampf(cfg.controller_look_speed, 0.05f, 20.0f);
     g_ctrl_deadzone = clampf(cfg.controller_deadzone, 0.0f, 0.9f);
@@ -512,6 +522,7 @@ bool apply_value_tweaks(const Config& cfg) {
             if (nrmMax > 0.0f) mx = nrmMax;
             if (nrmMin > 0.0f) mn = nrmMin;
             flatten = cfg.nrm_flatten;
+            if (cfg.nrm_fov > 0.0f) fovT = clampf(cfg.nrm_fov, 20.0f, 120.0f);  // written on the exploration block below
         }
         // (else: combat/special in an action mode → keep vanilla g_orig values.)
 
@@ -1154,9 +1165,29 @@ static void mouse_input_setup_once() {
         crosshair_setup_once();   // drawn reticle that replaces BG3's cursor while aiming
         NSEventMask mask = NSEventMaskMouseMoved | NSEventMaskLeftMouseDragged |
                            NSEventMaskRightMouseDragged | NSEventMaskOtherMouseDragged |
+                           NSEventMaskOtherMouseDown | NSEventMaskOtherMouseUp |
                            NSEventMaskKeyDown | NSEventMaskKeyUp | NSEventMaskFlagsChanged;
         [NSEvent addLocalMonitorForEventsMatchingMask:mask handler:^NSEvent*(NSEvent* e) {
             NSEventType t = e.type;
+            // Any *_key option can be bound to a mouse button (encoded as 1000 + macOS buttonNumber);
+            // macOS distinguishes the side back/next buttons even though BG3 sees them as one. Handle
+            // those here (keyboard keys are handled in the KeyDown/KeyUp block below).
+            if (t == NSEventTypeOtherMouseDown || t == NSEventTypeOtherMouseUp) {
+                int code = 1000 + (int)e.buttonNumber;
+                bool down = (t == NSEventTypeOtherMouseDown);
+                if (code == g_free_mouse_key) {
+                    if (g_free_mouse_allowed) { if (g_free_mouse_toggle) { if (down) g_free_mouse = !g_free_mouse; } else g_free_mouse = down; }
+                    return nil;
+                }
+                if (g_nrm_free_pitch && code == g_nrm_pitch_key) { g_nrm_pitch_hold = down; return nil; }
+                if (down) {
+                    if (g_key_normal && code == g_key_normal)             { set_kbm_mode(CAM_NORMAL);       return nil; }
+                    if (g_key_third_person && code == g_key_third_person) { set_kbm_mode(CAM_THIRD_PERSON); return nil; }
+                    if (g_key_first_person && code == g_key_first_person) { set_kbm_mode(CAM_FIRST_PERSON); return nil; }
+                    if (code == g_kbm_toggle_key) { cycle_advance(false); return nil; }
+                }
+                return e;   // any other mouse button passes through to the game
+            }
             // Free-mouse hold key. When it's a MODIFIER (Option/Ctrl/Cmd/Shift, keyCode 54..63) it
             // arrives as flagsChanged: derive held-state from the matching modifier flag (don't
             // swallow — a modifier reaching BG3 is harmless). A regular key is handled in key up/down.
@@ -1189,6 +1220,13 @@ static void mouse_input_setup_once() {
                 if (g_nrm_free_pitch && (int)e.keyCode == g_nrm_pitch_key) {  // hold-to-tilt (normal mode)
                     g_nrm_pitch_hold = down;
                     return nil;                          // swallow so BG3 doesn't also act on the held key
+                }
+                // Direct-mode keys: jump the KBM device straight to a mode (0 = unbound). Swallowed.
+                if (down && !e.isARepeat) {
+                    int mk = (int)e.keyCode;
+                    if (g_key_normal && mk == g_key_normal)             { set_kbm_mode(CAM_NORMAL);       log_line("key_normal -> normal"); return nil; }
+                    if (g_key_third_person && mk == g_key_third_person) { set_kbm_mode(CAM_THIRD_PERSON); log_line("key_third_person -> tp"); return nil; }
+                    if (g_key_first_person && mk == g_key_first_person) { set_kbm_mode(CAM_FIRST_PERSON); log_line("key_first_person -> fp"); return nil; }
                 }
                 if (down && !e.isARepeat && (int)e.keyCode == g_kbm_toggle_key) {  // cycle key (cfg.kbm_toggle_key)
                     cycle_advance(false);                       // advance mouse/keyboard to the next mode

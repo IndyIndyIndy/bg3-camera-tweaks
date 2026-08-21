@@ -80,9 +80,17 @@ struct Config {
 
     // free-mouse hold (first/third-person): HOLD this key to free the locked aim cursor so you can
     // move it and click (containers, hotbar); the camera holds while held. Default left Option (58).
-    int   free_mouse_key;   // physical keyCode; accepts modifier names (option/control/...) too
+    int   free_mouse_key;   // physical keyCode; accepts modifier names (option/control/...) and mouse
+                            // buttons (mousemiddle/mouseback/mousenext, encoded as 1000 + buttonNumber)
     bool  free_mouse_toggle;// free_mouse_mode: false = hold (default), true = toggle (tap on/off)
     bool  free_mouse_wasd_exit; // exit free-mouse when a movement key is pressed; default true
+
+    float nrm_fov;          // field of view in normal mode (degrees; 0 = leave BG3 default ≈ 45)
+    // Direct-mode keys: jump the mouse/keyboard device straight to a mode (0 = unbound). Handy to pop
+    // to normal for the hotbar/looting and back, instead of cycling switchable_modes.
+    int   key_normal;       // key → normal
+    int   key_third_person; // key → third_person
+    int   key_first_person; // key → first_person
 };
 
 Config config_defaults();

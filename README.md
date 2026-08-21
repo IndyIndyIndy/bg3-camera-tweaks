@@ -62,6 +62,14 @@ documented inline in the file. Set `$BG3MODS_HOME` to relocate the shared mods f
 the former `BG3MacZoom` folder is migrated automatically. All values are **live-editable** — save and
 they apply within ~2 seconds, so it's easy to dial in zoom, pitch and sensitivity by feel.
 
+**Key bindings** — every `*_key` / `key_*` option (`kbm_toggle_key`, `nrm_pitch_key`, `free_mouse_key`,
+`key_normal`/`key_third_person`/`key_first_person`) takes the same kind of value: a **key name**
+(letters, digits, `f1`–`f12`, `tab`, `grave`, …), a **modifier** (`option`/`alt`, `control`/`ctrl`,
+`command`, `shift`, plus left/right variants), or a **mouse button** (`mousemiddle`, `mouseback`,
+`mousenext`, or `mouse2`…`mouse6` by raw macOS button number). This means you can bind the side
+back/next buttons individually — something BG3's own bindings can't do, since it sees them as one.
+(A raw macOS keycode number also works.)
+
 ### Modes & switching
 
 BG3 flips between controller and mouse/keyboard live, and each device keeps its own current mode. Each
@@ -74,6 +82,12 @@ device **starts** in its default and you **cycle** through a configurable ring a
 | `switchable_modes`        | `"normal, third_person, first_person"` | Ordered ring the runtime toggle cycles through.       |
 | `kbm_toggle_key`          | `"grave"`                              | Key that cycles the mouse/keyboard mode.              |
 | `controller_toggle`       | `"double"`                             | R3 to switch: `double`-tap or `single` tap.           |
+| `key_normal`              | *(unbound)*                            | Key that jumps the KBM device straight to `normal`.   |
+| `key_third_person`        | *(unbound)*                            | Key that jumps straight to `third_person`.            |
+| `key_first_person`        | *(unbound)*                            | Key that jumps straight to `first_person`.            |
+
+The three `key_*` options let you hop directly to a mode instead of cycling — e.g. bind one to pop to
+`normal` for the hotbar/looting and another to jump back. Leave empty to keep them unbound.
 
 The toggle advances the **active** device to the next mode in `switchable_modes` (wrapping). The key
 is a physical key **name** — `grave`, `tab`, `f1`–`f12`, letters, digits, … (or a raw macOS keycode);
@@ -93,6 +107,7 @@ Classic top-down camera. `0` / `false` leaves that aspect exactly vanilla.
 | `nrm_return_zoom` | `15.0`  | Zoom-out distance cued when you cycle back to normal (`0` = don't).   |
 | `nrm_free_pitch`  | `true`  | Allow manual vertical tilt (BG3's normal cam only tilts with zoom).   |
 | `nrm_pitch_key`   | `"t"`   | Hold this key + drag the mouse up/down to tilt; angle then holds.     |
+| `nrm_fov`         | `0`     | Field of view in degrees (`0` = BG3 default ≈ 45; higher = wider).    |
 
 Manual tilt: with `nrm_free_pitch` on, **hold `nrm_pitch_key` and drag the mouse** up/down to tilt the
 normal camera; release and the angle stays put (zoom then only changes distance). Cycle away from
@@ -144,7 +159,7 @@ free-mouse key unlocks the cursor on demand while holding the camera still.
 
 | Option                 | Default    | What it does                                                       |
 |------------------------|------------|--------------------------------------------------------------------|
-| `free_mouse_key`       | `"option"` | Key that frees the cursor (left Option ⌥). Accepts modifier names (`option`/`control`/`command`/`shift`, left/right variants) or any letter/digit. |
+| `free_mouse_key`       | `"option"` | Key that frees the cursor (left Option ⌥). Accepts modifier names (`option`/`control`/`command`/`shift`, left/right variants), any letter/digit, or a **mouse button** (`mousemiddle`/`mouseback`/`mousenext` — BG3 can't bind the side buttons separately, but this mod can; use `mouse2`…`mouse6` if a button doesn't respond). |
 | `free_mouse_mode`      | `"hold"`   | `"hold"` = free only while held; `"toggle"` = tap on/off.          |
 | `free_mouse_wasd_exit` | `true`     | Pressing WASD exits free-mouse and re-locks the aim cursor (handy with `"toggle"` so you can just walk off). |
 
