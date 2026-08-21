@@ -327,6 +327,11 @@ static volatile bool  g_nrm_pitch_hold = false; // the tilt key is currently hel
 static volatile float g_nrm_pitch      = 30.0f; // current manual normal-mode pitch (degrees)
 static volatile bool  g_nrm_pitch_seed = false; // seed g_nrm_pitch from the live angle on next drive
 static volatile bool  g_nrm_tilted     = false; // user has tilted → keep holding the angle each frame
+// Free-mouse hold (fp/tp): while held, release the aim lock so the OS cursor moves freely (click
+// containers / hotbar) and the camera holds — same as the menu-open cursor-free state, but manual.
+static volatile int   g_free_mouse_key = 58;    // cfg.free_mouse_key (keyCode held; 58 = left Option)
+static volatile bool  g_free_mouse_toggle = false; // cfg.free_mouse_toggle (false = hold, true = toggle)
+static volatile bool  g_free_mouse     = false; // free-mouse active (held, or toggled on)
 
 // Mouse/keyboard first-person (captured FPS look). Deltas are accumulated by an NSEvent monitor on
 // the main thread and consumed each frame; when engaged we hide+decouple the cursor.
@@ -453,6 +458,8 @@ bool apply_value_tweaks(const Config& cfg) {
     g_nrm_return_zoom = cfg.nrm_return_zoom;
     g_nrm_free_pitch = cfg.nrm_free_pitch;
     g_nrm_pitch_key  = cfg.nrm_pitch_key;
+    g_free_mouse_key = cfg.free_mouse_key;
+    g_free_mouse_toggle = cfg.free_mouse_toggle;
     g_mouse_sens    = fminf(20.0f, fmaxf(0.05f, cfg.mouse_sensitivity));
     g_ctrl_look     = fminf(20.0f, fmaxf(0.05f, cfg.controller_look_speed));
     g_ctrl_deadzone = fminf(0.9f, fmaxf(0.0f, cfg.controller_deadzone));
@@ -1118,6 +1125,7 @@ static void fp_release() {
     g_block_click_move = false;
     g_reticle_want = false;
     g_ctrl_ui_open = false;
+    g_free_mouse = false;
     set_cursor_intent(0);   // relinquish visibility to BG3 while disengaged
     set_mouse_capture(false);
     move_feed(g_config_root, false, 0.0f, 0.0f);
@@ -1138,11 +1146,34 @@ static void mouse_input_setup_once() {
         crosshair_setup_once();   // drawn reticle that replaces BG3's cursor while aiming
         NSEventMask mask = NSEventMaskMouseMoved | NSEventMaskLeftMouseDragged |
                            NSEventMaskRightMouseDragged | NSEventMaskOtherMouseDragged |
-                           NSEventMaskKeyDown | NSEventMaskKeyUp;
+                           NSEventMaskKeyDown | NSEventMaskKeyUp | NSEventMaskFlagsChanged;
         [NSEvent addLocalMonitorForEventsMatchingMask:mask handler:^NSEvent*(NSEvent* e) {
             NSEventType t = e.type;
+            // Free-mouse hold key. When it's a MODIFIER (Option/Ctrl/Cmd/Shift, keyCode 54..63) it
+            // arrives as flagsChanged: derive held-state from the matching modifier flag (don't
+            // swallow — a modifier reaching BG3 is harmless). A regular key is handled in key up/down.
+            if (t == NSEventTypeFlagsChanged && (int)e.keyCode == g_free_mouse_key) {
+                NSEventModifierFlags mf = e.modifierFlags;
+                int kc = (int)e.keyCode;
+                NSEventModifierFlags bit = (kc == 58 || kc == 61) ? NSEventModifierFlagOption
+                                         : (kc == 59 || kc == 62) ? NSEventModifierFlagControl
+                                         : (kc == 55 || kc == 54) ? NSEventModifierFlagCommand
+                                         : (kc == 56 || kc == 60) ? NSEventModifierFlagShift
+                                         : 0;
+                bool nowDown = bit && (mf & bit) != 0;
+                static bool prevMod = false;
+                if (g_free_mouse_toggle) { if (nowDown && !prevMod) g_free_mouse = !g_free_mouse; }
+                else                     { g_free_mouse = nowDown; }
+                prevMod = nowDown;
+                return e;
+            }
             if (t == NSEventTypeKeyDown || t == NSEventTypeKeyUp) {
                 bool down = (t == NSEventTypeKeyDown);
+                if ((int)e.keyCode == g_free_mouse_key) {   // regular-key free-mouse (swallowed)
+                    if (g_free_mouse_toggle) { if (down && !e.isARepeat) g_free_mouse = !g_free_mouse; }
+                    else                     { g_free_mouse = down; }
+                    return nil;
+                }
                 if (g_nrm_free_pitch && (int)e.keyCode == g_nrm_pitch_key) {  // hold-to-tilt (normal mode)
                     g_nrm_pitch_hold = down;
                     return nil;                          // swallow so BG3 doesn't also act on the held key
@@ -1163,7 +1194,10 @@ static void mouse_input_setup_once() {
                 switch (e.keyCode) { case 13: bit = 1; break; case 0: bit = 2; break;
                                      case 1: bit = 4; break; case 2: bit = 8; break; }
                 if (bit) {
-                    if (down) g_wasd |= bit; else g_wasd &= ~bit;
+                    // Pressing a movement key means no UI panel is open (you can't walk with one up),
+                    // so re-lock the aim cursor — this recovers the case where a panel was closed via
+                    // its X icon (a mouse click we can't see), leaving g_open_menu stale.
+                    if (down) { g_wasd |= bit; g_open_menu = 0; } else g_wasd &= ~bit;
                     if (g_mouse_capture_want) return nil;  // in FP: consume WASD so BG3 doesn't pan the camera
                 }
             } else if (g_mouse_capture_want) {
@@ -1286,8 +1320,10 @@ extern "C" void on_camera_update(void* x0, void* x1, void* x2) {
     bool look     = engaged && controllerMode;   // controller stick-look
     bool kbmLook  = engaged && !controllerMode;  // mouse/keyboard captured FPS look
     if (!engaged) g_open_menu = 0;               // panel tracking meaningful while a mode is engaged (either device)
-    // An open UI panel (tracked from the menu hotkeys) frees the cursor: no capture/warp/look/WASD.
-    bool kbmCapture = kbmLook && g_open_menu == 0;
+    if (!kbmLook) g_free_mouse = false;          // free-mouse hold only meaningful during KBM look
+    // An open UI panel (menu hotkeys) OR the held free-mouse key frees the cursor: no capture/warp/
+    // look/WASD, and the camera holds (driven with zero delta below) so you can click containers/hotbar.
+    bool kbmCapture = kbmLook && g_open_menu == 0 && !g_free_mouse;
     g_fp_look = look;                            // gates the controller input hook (zoom/yaw)
 
     // Normal-mode free pitch: hold the tilt key + drag the mouse to tilt; the angle is then held.

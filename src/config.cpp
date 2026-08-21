@@ -25,7 +25,8 @@ Config config_defaults() {
                    /*controller_toggle_double*/true, /*zoom_out_hold*/45, /*crosshair_opacity*/0.95f,
                    /*crosshair_outline*/true, /*tp_invert_yaw*/false, /*fp_invert_yaw*/false,
                    /*tp_fov*/0.0f, /*fp_fov*/55.0f, /*look_smoothing*/0.0f,
-                   /*nrm_free_pitch*/true, /*nrm_pitch_key*/17 /* 't' */ };
+                   /*nrm_free_pitch*/true, /*nrm_pitch_key*/17 /* 't' */,
+                   /*free_mouse_key*/58 /* left Option */, /*free_mouse_toggle*/false };
 }
 
 static void trim(char*& s, char*& end) {
@@ -92,6 +93,11 @@ static void parse_key(const char* v, int& out) {
         {"a",0},{"s",1},{"d",2},{"f",3},{"g",5},{"h",4},{"j",38},{"k",40},{"l",37},
         {"z",6},{"x",7},{"c",8},{"v",9},{"b",11},{"n",45},{"m",46},
         {"1",18},{"2",19},{"3",20},{"4",21},{"5",23},{"6",22},{"7",26},{"8",28},{"9",25},{"0",29},
+        // modifiers (macOS keyCodes; usable as hold keys, e.g. free_mouse_key)
+        {"option",58},{"alt",58},{"leftoption",58},{"loption",58},{"rightoption",61},{"roption",61},
+        {"control",59},{"ctrl",59},{"leftcontrol",59},{"lctrl",59},{"rightcontrol",62},{"rctrl",62},
+        {"command",55},{"cmd",55},{"leftcommand",55},{"lcmd",55},
+        {"shift",56},{"leftshift",56},{"lshift",56},{"rightshift",60},{"rshift",60},
     };
     for (auto& e : tbl) if (!strcasecmp(v, e.name)) { out = e.code; return; }
     char* end = nullptr; long n = strtol(v, &end, 10);   // fall back to a raw numeric keycode
@@ -157,6 +163,8 @@ void config_parse_string(const char* text, Config& cfg) {
                 else if (!strcmp(k, "nrm_return_zoom")) parse_float_any(v, cfg.nrm_return_zoom);
                 else if (!strcmp(k, "nrm_free_pitch"))  parse_bool(v, cfg.nrm_free_pitch);
                 else if (!strcmp(k, "nrm_pitch_key"))   parse_key(v, cfg.nrm_pitch_key);
+                else if (!strcmp(k, "free_mouse_key"))  parse_key(v, cfg.free_mouse_key);
+                else if (!strcmp(k, "free_mouse_mode"))  cfg.free_mouse_toggle = strcasecmp(v, "toggle") == 0;
                 else if (!strcmp(k, "tp_min_zoom"))     parse_float(v, cfg.tp_min_zoom);
                 else if (!strcmp(k, "tp_max_zoom"))     parse_float(v, cfg.tp_max_zoom);
                 else if (!strcmp(k, "tp_pitch_speed"))  parse_float(v, cfg.tp_pitch_speed);
@@ -292,6 +300,15 @@ Config load_config() {
                 "crosshair_color     = \"white\"  # white/green/red/yellow/cyan/magenta/orange/gray or #RRGGBB\n"
                 "crosshair_opacity   = 0.95   # 0..1 line/dot opacity\n"
                 "crosshair_outline   = true   # dark halo behind the lines for contrast\n"
+                "\n"
+                "# Free-mouse hold key: HOLD it (in first/third-person) to unlock the aim cursor so you\n"
+                "# can move it freely and click things the locked reticle can't reach - container item\n"
+                "# lists, the hotbar, UI. The camera holds still while you hold it; let go to re-lock and\n"
+                "# aim again. Accepts a key name including modifiers: option/alt, control/ctrl, command,\n"
+                "# shift (and left/right variants, e.g. rightoption), or any letter/digit.\n"
+                "free_mouse_key = \"option\"   # left Option (⌥), between Control and Command\n"
+                "# How the free-mouse key behaves: \"hold\" (free only while held) or \"toggle\" (tap on/off).\n"
+                "free_mouse_mode = \"hold\"\n"
                 "\n"
                 "\n"
                 "# ============================================================================\n"

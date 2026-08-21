@@ -172,19 +172,21 @@ patched values and `Camera tweaks applied.`
 
 These only affect first-person / third-person; normal mode behaves like vanilla.
 
-- **Looting containers with the mouse.** In first/third-person the cursor is locked to the
-  screen centre (the aim reticle), so you can't move it over a container's item list to take
-  items one by one. Workaround: **press Space to auto-loot the whole container** (vanilla
-  behaviour, still works). There's no clean fix yet for picking individual items while the
-  cursor is captured.
-- **Clicking the hotbar.** The bottom hotbar is clicked with the mouse, but the cursor is locked
-  to the centre in first/third-person, so you can't click its slots. Switch back to normal mode to
-  use the hotbar (any keyboard shortcuts you've bound to abilities still fire in any mode).
+- **Clicking things the locked cursor can't reach** (container item lists, the hotbar, UI). In
+  first/third-person the cursor is locked to the screen centre as the aim reticle, so you can't
+  move it onto those. **Workaround: hold the free-mouse key (`free_mouse_key`, default left
+  Option ⌥)** — while held, the cursor unlocks and moves freely so you can click normally, and the
+  camera holds still; let go to aim again. (For containers you can also just press Space to
+  auto-loot everything, or switch back to normal mode.)
 - **Interact / narrator subtitles in first-person.** The "narrator" text some objects show on
   interaction is anchored in the world above your character's head, so in first-person it sits
   above/outside the view (you can tilt the camera up to read it). Relocating it to a fixed spot
   at the bottom of the screen was investigated but isn't feasible without disproportionate,
   crash-prone reverse-engineering (see `tools/re_notes.md`). Third-person is unaffected.
+- **Gnomes, in first-person.** Playing a gnome in first-person, you will discover that life on
+  the Sword Coast is not built with gnome accessibility in mind — the architecture, the tables,
+  the countertops, all of it towers over you. Not a bug we can fix; take it up with the
+  Lorekeepers of the tall folk. (Also affects halflings and, on a bad day, dwarves.)
 
 ## Tested on
 

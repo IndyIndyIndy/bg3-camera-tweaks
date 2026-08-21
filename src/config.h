@@ -77,6 +77,11 @@ struct Config {
     // normal-mode manual vertical tilt (BG3's normal camera has no native pitch input; we add one).
     bool  nrm_free_pitch;   // enable: HOLD nrm_pitch_key + drag the mouse up/down to tilt; default true
     int   nrm_pitch_key;    // physical keyCode held to drag-tilt in normal mode; default 't'
+
+    // free-mouse hold (first/third-person): HOLD this key to free the locked aim cursor so you can
+    // move it and click (containers, hotbar); the camera holds while held. Default left Option (58).
+    int   free_mouse_key;   // physical keyCode; accepts modifier names (option/control/...) too
+    bool  free_mouse_toggle;// free_mouse_mode: false = hold (default), true = toggle (tap on/off)
 };
 
 Config config_defaults();
