@@ -406,11 +406,22 @@ Config load_config() {
             fclose(w);
         }
     } else {
-        char buf[8192];
-        size_t n = fread(buf, 1, sizeof(buf) - 1, f);
-        buf[n] = 0;
-        fclose(f);
-        config_parse_string(buf, cfg);
+        // Read the whole file — the generated template plus user additions can exceed a small fixed
+        // buffer, and truncating silently drops trailing keys (they fall back to defaults).
+        fseek(f, 0, SEEK_END);
+        long size = ftell(f);
+        if (size < 0) size = 0;
+        fseek(f, 0, SEEK_SET);
+        char* buf = (char*)malloc((size_t)size + 1);
+        if (buf) {
+            size_t n = fread(buf, 1, (size_t)size, f);
+            buf[n] = 0;
+            fclose(f);
+            config_parse_string(buf, cfg);
+            free(buf);
+        } else {
+            fclose(f);
+        }
     }
 
     // Normalize the cycle: never empty, and always able to reach each device's default mode. Append
