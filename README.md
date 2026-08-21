@@ -250,6 +250,27 @@ These only affect first-person / third-person; normal mode behaves like vanilla.
 
 ---
 
+## Troubleshooting
+
+### The camera shakes slightly up and down (tiny vertical jitter)
+
+If, in **third- or first-person**, the camera has a faint up/down shake while you stand still — most
+noticeable in busy, GPU-heavy areas (a crowded city) — this is **frame-pacing jitter**, not a mod bug.
+When the framerate drops **below your display's refresh rate** (e.g. ~55 fps on a 60 Hz panel) the
+frame times become uneven, so the render camera catches up unevenly each frame. The close third/first-
+person camera simply makes an oscillation that's invisible in the top-down view visible. (Verified: the
+mod's camera *angle* is pinned and steady, and the camera *target* is rock-steady too — the shake is
+purely in the engine's render-side interpolation, which the mod can't reach.)
+
+**Fix: lock the framerate.** A *steady* framerate is smoother than a floating one. In BG3's
+**Options → Graphics**, enable a **frame-rate limit** and set it to a value your Mac can hold
+consistently — a clean divisor of your refresh rate works best (**30** on a 60 Hz display; **45** or
+**60** if you can sustain it). VSync (even with triple buffering) **alone** does not fix it — you need
+the cap. If the jitter also vanishes the moment you lower the resolution enough to hit your refresh
+rate, that confirms it's frame-pacing: the cap lets you keep the higher resolution instead.
+
+---
+
 ## Requirements
 
 - A Mac with **Apple Silicon** (M1 or newer).

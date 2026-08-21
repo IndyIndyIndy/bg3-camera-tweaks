@@ -114,6 +114,38 @@ Pointer to `{ EntityHandle @ +0x0 ; ecs::EntityWorld* @ +0x8 }`. This entity is 
 | mode flags               | `0xa8`  | bit0 set = combat mode (first-person only engages when clear) |
 | smoothed pitch cache     | `0x1e0` / valid flag `0x1e4` | returned by `GetCameraPitchDegrees`; the renderer does NOT read it — dead end, do not use |
 | view arm (dir vector)    | `0x7c`/`0x84` (+ mirror `0x70`) | rebuilt by `SetRotation` from `0xac`+`0x164` |
+| view arm distance        | `0x12c` | eye = target + armDir·distance |
+| camera target/pivot pos  | `0x24` (x,y) / `0x2c` (z, vertical; **Z-up**) | written by `ecl::CameraSystem::CalcCamTargetDest` @ `0x10332e3e8` (party/selected centroid + eye-height on z); mirrored to `+0x3c`/`0x44` and the snap-fade copy `+0x48`/`0x50` by `ecl::CameraSystem::UpdateGameCameraBehavior` @ `0x10333a884` |
+
+### DEAD END — vertical camera-position low-pass (`cam_y_smoothing`, attempted then removed)
+Goal was to damp the below-refresh **frame-pacing jitter** (tiny up/down shake in fp/tp when fps <
+display refresh; invisible top-down, visible with the close camera) from inside the mod. **It can't be
+done gcb-side — the camera target does not jitter.** Instrumented in-game: `gcb+0x2c` (the camera
+target vertical z) is *perfectly stable* while the shake is visible (`rawZspread = 0.0000` over many
+90-frame windows). The jitter is purely in the engine's **render-side interpolation** between update
+and present, downstream of everything reachable here. The reliable fix is a **framerate cap** (a steady
+sub-refresh fps has even frame times); documented in the README. Two attempts failed before the
+instrumentation nailed it — recorded so neither is retried:
+1. Writing the target z from the **post-`SystemUpdate` hook** (where we drive pitch): **zero effect**.
+   The target is *regenerated output*, not persistent input — every frame `CalcCamTargetDest`
+   @ `0x10332e3e8` recomputes it from the party centroid → `gcb+0x2c` (store @ `0x10332ea4c`), and
+   `UpdateGameCameraBehavior` copies `+0x2c → +0x50`/`+0x44` (@ `0x10333b76c`) *before* the eye is built
+   from `+0x50` (@ `0x1033412e4`), all inside `SystemUpdate<CameraSystem>` @ `0x1010108a0`. A post-hook
+   write lands after the eye is built and is overwritten next frame. (Pitch `+0x164` works only because
+   it's persistent input nothing overwrites.)
+2. **POST-hooking `CalcCamTargetDest`** itself and low-passing `gcb+0x2c` before the caller's copy
+   (`x1` = `EntityView`, `*(void**)x1` = gcb; return value unused → CAM_POST_TRAMPOLINE safe; prologue
+   4× `stp d…`, hookable): also **zero effect** — because, per the instrumentation, `gcb+0x2c` never
+   varied in the first place. The jitter is not in the target.
+
+If ever revisited: the only remaining lever is the **render camera** itself — the eye lives in
+`rf::CameraController` (translate xy @ `+0x2c`, vertical z @ `+0x34`; getter `GetWorldTranslate`
+@ `0x106405de4`, setter `SetWorldTranslate` @ `0x106405dec`; reachable via `GameRenderView+0x2260`,
+the view via `ecl::PlayerManager::GetPlayerActiveRenderView(short)` @ `0x1030f4768`). But the setters
+have no direct callers (the engine fills the controller via inlined stores inside
+`ls::GameRenderView::ApplyCurrentCameraSettings` @ `0x105f8eed4`), and the live eye is baked into the
+view-matrix rows (`+0x44/+0x4c`), not the `+0x34` scalar — so filtering it would mean a POST-hook on
+`ApplyCurrentCameraSettings` and matrix-row surgery. Not worth it versus the framerate cap.
 
 ### PlayerManager player map (sanity-checked before GetLocalPlayer)
 `+0x134` = bucket count (int); `+0x138` = bucket array (ptr); node key u16 `+0x8`, character handle
