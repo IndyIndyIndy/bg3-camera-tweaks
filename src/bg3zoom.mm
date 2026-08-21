@@ -1423,8 +1423,13 @@ extern "C" void on_camera_update(void* x0, void* x1, void* x2) {
     else if (kbmLook) { drive_mouselook(gcb, g_slide); if (kbmCapture) warp_cursor_center(); }
     // Normal-mode manual tilt: consume the drag while held, and keep holding the angle once tilted.
     if (nrmPitchActive && (nrmDrag || g_nrm_tilted)) { drive_nrm_pitch(gcb, g_slide); if (nrmDrag) warp_cursor_center(); }
-    // Hide the model only in first-person; third-person keeps it visible (over-the-shoulder).
-    model_hide_tick(engaged && mode == CAM_FIRST_PERSON && g_fp_hide_model, g_slide);
+    // Hide the model only in first-person; third-person keeps it visible (over-the-shoulder). Unlike
+    // `engaged`, this ignores the pause menu (g_menu_open): the ESC/pause overlay leaves the FP camera
+    // at the head, so keep the model hidden — otherwise it pops into a weird head-close-up. Combat,
+    // dialogue and tactical still show it (fp_free_roam / the flags below go false there).
+    bool fpModelHide = active && mode == CAM_FIRST_PERSON && g_fp_hide_model && gcb &&
+                       !g_tactical_on && !g_in_dialog && fp_free_roam(gcb);
+    model_hide_tick(fpModelHide, g_slide);
     // In mouse/keyboard look, exclude the controlled character from cursor selection (it's centred
     // under the reticle) so you never accidentally select/click/move-to your own character.
     // Controller uses its own targeting, so only do this for mouse/keyboard. (The cursor simply
