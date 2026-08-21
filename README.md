@@ -194,26 +194,6 @@ tweaks applied.` on success).
 
 ---
 
-## Known limitations
-
-These only affect first-person / third-person; normal mode behaves like vanilla.
-
-- **Clicking things the locked cursor can't reach** (container item lists, the hotbar, UI). The cursor
-  is locked to centre as the aim reticle. **Fix: hold the free-mouse key (`free_mouse_key`, default
-  left Option ⌥)** — the cursor frees and the camera holds; let go to aim again. (For containers you
-  can also press Space to auto-loot, or switch back to normal mode.)
-- **Interact / narrator subtitles in first-person.** The "narrator" text some objects show sits in the
-  world above your character's head, so in first-person it's above/outside the view (tilt the camera
-  up to read it). Relocating it to the bottom of the screen was investigated but isn't feasible
-  without disproportionate, crash-prone reverse-engineering (see `tools/re_notes.md`). Third-person is
-  unaffected.
-- **Gnomes, in first-person.** Playing a gnome in first-person, you'll discover that life on the Sword
-  Coast is not built with gnome accessibility in mind — the architecture, the tables, the countertops,
-  all of it towers over you. Not a bug we can fix; take it up with the Lorekeepers of the tall folk.
-  (Also affects halflings and, on a bad day, dwarves.)
-
----
-
 ## How it works
 
 Everything happens in memory in the running process. **No game files are modified.**
@@ -247,6 +227,26 @@ Apple's GameController framework; mouse/keyboard look uses an `NSEvent` monitor 
 captured via CoreGraphics. Every read/write is guarded (`safe_read` + plausibility) so a wrong offset
 degrades to a no-op rather than a crash. All reverse-engineered offsets and functions are recorded in
 `tools/re_notes.md`.
+
+---
+
+## Known limitations
+
+These only affect first-person / third-person; normal mode behaves like vanilla.
+
+- **Clicking things the locked cursor can't reach** (container item lists, the hotbar, UI). The cursor
+  is locked to centre as the aim reticle. **Fix: hold the free-mouse key (`free_mouse_key`, default
+  left Option ⌥)** — the cursor frees and the camera holds; let go to aim again. (For containers you
+  can also press Space to auto-loot, or switch back to normal mode.)
+- **Interact / narrator subtitles in first-person.** The "narrator" text some objects show sits in the
+  world above your character's head, so in first-person it's above/outside the view (tilt the camera
+  up to read it). Relocating it to the bottom of the screen was investigated but isn't feasible
+  without disproportionate, crash-prone reverse-engineering (see `tools/re_notes.md`). Third-person is
+  unaffected.
+- **Gnomes, in first-person.** Playing a gnome in first-person, you'll discover that life on the Sword
+  Coast is not built with gnome accessibility in mind — the architecture, the tables, the countertops,
+  all of it towers over you. Not a bug we can fix; take it up with the Lorekeepers of the tall folk.
+  (Also affects halflings and, on a bad day, dwarves.)
 
 ---
 

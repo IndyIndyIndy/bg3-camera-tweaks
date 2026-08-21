@@ -1,5 +1,9 @@
 #pragma once
 
+// A key binding of the form (kMouseCodeBase + macOS buttonNumber) is a mouse button rather than a
+// keyCode; parse_key encodes side/middle mouse buttons this way and the input monitor decodes them.
+static const int kMouseCodeBase = 1000;
+
 // Camera mode, selectable per input device.
 enum CamMode {
     CAM_NORMAL = 0,        // BG3's normal camera + optional classic tweaks (nrm_*); defaults to untouched

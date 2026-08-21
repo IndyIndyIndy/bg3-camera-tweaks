@@ -296,7 +296,7 @@ static void read_input_config() {
     q += snprintf(cur + q, sizeof(cur) - q, "| tac=%d", g_tactical_key);
     if (strcmp(cur, lastlog)) { strncpy(lastlog, cur, sizeof(lastlog) - 1); log_line("menu keys (from BG3 bindings): %s", cur); }
 }
-static volatile bool  g_fp_look            = false;   // controller stick-look active this frame (input hook gate)
+static volatile bool  g_fp_look            = false;   // controller stick-look active (first- OR third-person; input hook gate). The g_fp_* names predate third-person and mean "active look mode", not first-person specifically.
 static volatile float g_fp_pitch      = 20.0f;  // current driven vertical angle, degrees
 // Per-mode look sensitivity (config storage).
 static volatile float g_fp_speed = 1.0f, g_fp_yaw_speed = 1.0f; static volatile bool g_fp_invert = false;
@@ -683,10 +683,10 @@ static volatile uint64_t g_controlled_handle = 0;   // cached controlled-charact
         "ldr x16, [x16, " gwsym "@PAGEOFF]\n"             \
         "br x16\n"
 
-// Input hook (first-person only). The right stick's vertical axis normally zooms; in first-person
-// we repurpose it to camera pitch (driven continuously by run_pitch_loop), so here we suppress the
-// zoom itself: on the zoom events (0x68 stick up / 0x69 stick down) we zero the stick magnitude in
-// the event before the original handler runs. Yaw (0x6b/0x6c) and all other events pass through.
+// Controller-look input hook (first- AND third-person). The right stick's vertical axis normally
+// zooms; in our look modes we repurpose it to camera pitch (driven continuously by run_pitch_loop),
+// so here we suppress the zoom itself: on the zoom events (0x68 stick up / 0x69 stick down) we zero
+// the stick magnitude before the original handler runs. Yaw (0x6b/0x6c) and all others pass through.
 //   Event layout (reverse-engineered): +0x00 event id, +0x08/+0x0c and +0x14/+0x18 hold the stick
 //   magnitude (each duplicated). See tools/re_notes.md.
 extern "C" void on_camera_input(void* self, void* entref, void* evt) {
@@ -962,7 +962,7 @@ static bool fp_free_roam(void* gcb) {
     return (mode & 1) == 0 && special == 0;
 }
 
-// Mouse/keyboard captured FPS look: consume the accumulated mouse deltas and drive both yaw
+// Mouse/keyboard captured look (first- and third-person): consume the accumulated mouse deltas and drive both yaw
 // (gcb+0xac) and pitch (gcb+0x164) via SetRotation. Instant, no smoothing.
 static void drive_mouselook(void* gcb, intptr_t slide) {
     double dx = g_mouse_dx, dy = g_mouse_dy;
@@ -1150,6 +1150,35 @@ static void fp_release() {
     move_feed(g_config_root, false, 0.0f, 0.0f);
 }
 
+// Physical macOS keyCodes used bare in the input monitor.
+enum { kKeyA = 0, kKeyS = 1, kKeyD = 2, kKeyW = 13, kKeyEsc = 53 };
+
+// The NSEventModifierFlag a modifier keyCode (54..63, left/right pairs) sets, or 0 if not a modifier.
+static NSEventModifierFlags modifier_flag_for_keycode(int kc) {
+    if (kc == 58 || kc == 61) return NSEventModifierFlagOption;   // ⌥ left/right
+    if (kc == 59 || kc == 62) return NSEventModifierFlagControl;  // ⌃
+    if (kc == 55 || kc == 54) return NSEventModifierFlagCommand;  // ⌘
+    if (kc == 56 || kc == 60) return NSEventModifierFlagShift;    // ⇧
+    return 0;
+}
+
+// Update the free-mouse state from a trigger event (shared by the mouse-button, modifier and key
+// paths). `down` = trigger currently pressed; `toggleEdge` = a fresh press edge (for toggle mode).
+static void apply_free_mouse(bool down, bool toggleEdge) {
+    if (!g_free_mouse_allowed) return;                            // only in a KBM first/third-person mode
+    if (g_free_mouse_toggle) { if (toggleEdge) g_free_mouse = !g_free_mouse; }
+    else                     g_free_mouse = down;
+}
+
+// Direct-mode keys: jump the mouse/keyboard device straight to a mode. Returns true if `code` matched
+// one (and the jump was made). The cycle/toggle key is handled separately (its swallow differs).
+static bool dispatch_direct_mode_key(int code) {
+    if (g_key_normal && code == g_key_normal)             { set_kbm_mode(CAM_NORMAL);       log_line("key_normal -> normal"); return true; }
+    if (g_key_third_person && code == g_key_third_person) { set_kbm_mode(CAM_THIRD_PERSON); log_line("key_third_person -> tp"); return true; }
+    if (g_key_first_person && code == g_key_first_person) { set_kbm_mode(CAM_FIRST_PERSON); log_line("key_first_person -> fp"); return true; }
+    return false;
+}
+
 // Install (once) an NSEvent monitor on the main thread: accumulate mouse deltas while captured,
 // track WASD, and advance the mouse/keyboard mode cycle on the configured toggle key, like R3.
 static void mouse_input_setup_once() {
@@ -1169,80 +1198,55 @@ static void mouse_input_setup_once() {
                            NSEventMaskKeyDown | NSEventMaskKeyUp | NSEventMaskFlagsChanged;
         [NSEvent addLocalMonitorForEventsMatchingMask:mask handler:^NSEvent*(NSEvent* e) {
             NSEventType t = e.type;
-            // Any *_key option can be bound to a mouse button (encoded as 1000 + macOS buttonNumber);
+            // Any *_key option can be bound to a mouse button (kMouseCodeBase + macOS buttonNumber);
             // macOS distinguishes the side back/next buttons even though BG3 sees them as one. Handle
             // those here (keyboard keys are handled in the KeyDown/KeyUp block below).
             if (t == NSEventTypeOtherMouseDown || t == NSEventTypeOtherMouseUp) {
-                int code = 1000 + (int)e.buttonNumber;
+                int code = kMouseCodeBase + (int)e.buttonNumber;
                 bool down = (t == NSEventTypeOtherMouseDown);
-                if (code == g_free_mouse_key) {
-                    if (g_free_mouse_allowed) { if (g_free_mouse_toggle) { if (down) g_free_mouse = !g_free_mouse; } else g_free_mouse = down; }
-                    return nil;
-                }
+                if (code == g_free_mouse_key)                    { apply_free_mouse(down, down); return nil; }
                 if (g_nrm_free_pitch && code == g_nrm_pitch_key) { g_nrm_pitch_hold = down; return nil; }
-                if (down) {
-                    if (g_key_normal && code == g_key_normal)             { set_kbm_mode(CAM_NORMAL);       return nil; }
-                    if (g_key_third_person && code == g_key_third_person) { set_kbm_mode(CAM_THIRD_PERSON); return nil; }
-                    if (g_key_first_person && code == g_key_first_person) { set_kbm_mode(CAM_FIRST_PERSON); return nil; }
-                    if (code == g_kbm_toggle_key) { cycle_advance(false); return nil; }
-                }
+                if (down && dispatch_direct_mode_key(code))      return nil;
+                if (down && code == g_kbm_toggle_key)            { cycle_advance(false); return nil; }
                 return e;   // any other mouse button passes through to the game
             }
-            // Free-mouse hold key. When it's a MODIFIER (Option/Ctrl/Cmd/Shift, keyCode 54..63) it
-            // arrives as flagsChanged: derive held-state from the matching modifier flag (don't
-            // swallow — a modifier reaching BG3 is harmless). A regular key is handled in key up/down.
+            // Free-mouse hold key as a MODIFIER (Option/Ctrl/Cmd/Shift): arrives as flagsChanged; derive
+            // held-state from the matching modifier flag. Don't swallow — a modifier reaching BG3 is fine.
             if (t == NSEventTypeFlagsChanged && (int)e.keyCode == g_free_mouse_key) {
-                NSEventModifierFlags mf = e.modifierFlags;
-                int kc = (int)e.keyCode;
-                NSEventModifierFlags bit = (kc == 58 || kc == 61) ? NSEventModifierFlagOption
-                                         : (kc == 59 || kc == 62) ? NSEventModifierFlagControl
-                                         : (kc == 55 || kc == 54) ? NSEventModifierFlagCommand
-                                         : (kc == 56 || kc == 60) ? NSEventModifierFlagShift
-                                         : 0;
-                bool nowDown = bit && (mf & bit) != 0;
+                bool nowDown = (e.modifierFlags & modifier_flag_for_keycode((int)e.keyCode)) != 0;
                 static bool prevMod = false;
-                if (g_free_mouse_allowed) {   // only in a KBM first/third-person mode
-                    if (g_free_mouse_toggle) { if (nowDown && !prevMod) g_free_mouse = !g_free_mouse; }
-                    else                     g_free_mouse = nowDown;
-                }
+                apply_free_mouse(nowDown, nowDown && !prevMod);
                 prevMod = nowDown;
                 return e;
             }
             if (t == NSEventTypeKeyDown || t == NSEventTypeKeyUp) {
                 bool down = (t == NSEventTypeKeyDown);
-                if ((int)e.keyCode == g_free_mouse_key) {   // regular-key free-mouse (swallowed)
-                    if (g_free_mouse_allowed) {
-                        if (g_free_mouse_toggle) { if (down && !e.isARepeat) g_free_mouse = !g_free_mouse; }
-                        else                     { g_free_mouse = down; }
-                    }
+                int kc = (int)e.keyCode;
+                if (kc == g_free_mouse_key) {                    // regular-key free-mouse (swallowed)
+                    apply_free_mouse(down, down && !e.isARepeat);
                     return nil;
                 }
-                if (g_nrm_free_pitch && (int)e.keyCode == g_nrm_pitch_key) {  // hold-to-tilt (normal mode)
+                if (g_nrm_free_pitch && kc == g_nrm_pitch_key) { // hold-to-tilt (normal mode); swallowed
                     g_nrm_pitch_hold = down;
-                    return nil;                          // swallow so BG3 doesn't also act on the held key
+                    return nil;
                 }
-                // Direct-mode keys: jump the KBM device straight to a mode (0 = unbound). Swallowed.
                 if (down && !e.isARepeat) {
-                    int mk = (int)e.keyCode;
-                    if (g_key_normal && mk == g_key_normal)             { set_kbm_mode(CAM_NORMAL);       log_line("key_normal -> normal"); return nil; }
-                    if (g_key_third_person && mk == g_key_third_person) { set_kbm_mode(CAM_THIRD_PERSON); log_line("key_third_person -> tp"); return nil; }
-                    if (g_key_first_person && mk == g_key_first_person) { set_kbm_mode(CAM_FIRST_PERSON); log_line("key_first_person -> fp"); return nil; }
-                }
-                if (down && !e.isARepeat && (int)e.keyCode == g_kbm_toggle_key) {  // cycle key (cfg.kbm_toggle_key)
-                    cycle_advance(false);                       // advance mouse/keyboard to the next mode
-                    log_line("kbm cycle key: -> mode %d (idx %d)", effective_mode(false), g_mode_idx_kbm);
-                }
-                // Track UI-panel open/close from the menu hotkeys (frees/re-locks the cursor). Pass the
-                // key through to BG3 (it does the actual opening); we only mirror the state.
-                if (down && !e.isARepeat) {
-                    int kc = (int)e.keyCode;
+                    // Direct-mode keys jump straight to a mode (swallowed); the cycle key advances the
+                    // ring but is passed through to BG3 (its default, grave, has no gameplay action).
+                    if (dispatch_direct_mode_key(kc)) return nil;
+                    if (kc == g_kbm_toggle_key) {
+                        cycle_advance(false);
+                        log_line("kbm cycle key: -> mode %d (idx %d)", effective_mode(false), g_mode_idx_kbm);
+                    }
+                    // Mirror UI-panel open/close from the menu hotkeys (frees/re-locks the cursor); the
+                    // key still passes to BG3, which does the actual opening.
                     if (is_menu_key(kc))      g_open_menu = (g_open_menu == kc) ? 0 : kc;  // same=close, else open/switch
-                    else if (kc == 53)        g_open_menu = 0;                              // Esc closes the panel
+                    else if (kc == kKeyEsc)   g_open_menu = 0;                              // Esc closes the panel
                     if (kc == g_tactical_key) g_tactical_on = !g_tactical_on;               // O toggles tactical cam
                 }
                 int bit = 0;  // physical WASD keyCodes
-                switch (e.keyCode) { case 13: bit = 1; break; case 0: bit = 2; break;
-                                     case 1: bit = 4; break; case 2: bit = 8; break; }
+                switch (kc) { case kKeyW: bit = 1; break; case kKeyA: bit = 2; break;
+                              case kKeyS: bit = 4; break; case kKeyD: bit = 8; break; }
                 if (bit) {
                     // Pressing a movement key means no UI panel is open (you can't walk with one up),
                     // so re-lock the aim cursor — this recovers the case where a panel was closed via
@@ -1443,8 +1447,8 @@ extern "C" void on_camera_update(void* x0, void* x1, void* x2) {
     else if (mode == CAM_FIRST_PERSON)   g_pick_ray_clear = 1.2f;
     else                                 g_pick_ray_clear = g_tp_view_dist + 0.6f;
 
-    // WASD → direct movement (mouse/keyboard first-person only). Build a 2D vector from the tracked
-    // keys; the engine rotates it camera-relative and steers the character. Zero → the task stops.
+    // WASD → direct movement (mouse/keyboard look, first- or third-person). Build a 2D vector from the
+    // tracked keys; the engine rotates it camera-relative and steers the character. Zero → task stops.
     if (kbmCapture) {
         int w = g_wasd;
         float ax = ((w & 8) ? 1.0f : 0.0f) - ((w & 2) ? 1.0f : 0.0f);   // D − A (strafe)
@@ -1460,7 +1464,7 @@ __attribute__((naked)) static void camupd_entry() {
     __asm__ volatile(CAM_POST_TRAMPOLINE("_on_camera_update", "_g_camupd_gateway"));
 }
 
-// Continuous first-person pitch driver. OnInputEvent only fires on discrete stick events, so it
+// Continuous controller pitch driver (first- and third-person). OnInputEvent only fires on discrete stick events, so it
 // can't produce smooth motion while the stick is held. This ~60 fps loop reads the live right-stick
 // Y directly from the connected controller (GameController framework) and accumulates the desired
 // pitch angle; the per-frame camera hook snaps the live camera to it (drive_pitch_tick).

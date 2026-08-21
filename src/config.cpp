@@ -102,12 +102,13 @@ static void parse_key(const char* v, int& out) {
         {"shift",56},{"leftshift",56},{"lshift",56},{"rightshift",60},{"rshift",60},
         // mouse buttons, encoded as 1000 + macOS buttonNumber. Left/right (0/1) stay for gameplay;
         // the usable ones are middle (2) and the side back/next buttons (typically 3 / 4).
-        {"mousemiddle",1002},{"middlemouse",1002},{"mouseback",1003},{"mousenext",1004},{"mouseforward",1004},
+        {"mousemiddle",kMouseCodeBase+2},{"middlemouse",kMouseCodeBase+2},
+        {"mouseback",kMouseCodeBase+3},{"mousenext",kMouseCodeBase+4},{"mouseforward",kMouseCodeBase+4},
     };
-    // generic "mouseN" → 1000 + N (N is the raw macOS buttonNumber; handy if a mouse reports unusual ones)
+    // generic "mouseN" → kMouseCodeBase + N (N = raw macOS buttonNumber; handy for unusual mice)
     if (!strncasecmp(v, "mouse", 5)) {
         char* end = nullptr; long b = strtol(v + 5, &end, 10);
-        if (end != v + 5 && *end == 0 && b >= 0 && b < 32) { out = 1000 + (int)b; return; }
+        if (end != v + 5 && *end == 0 && b >= 0 && b < 32) { out = kMouseCodeBase + (int)b; return; }
     }
     for (auto& e : tbl) if (!strcasecmp(v, e.name)) { out = e.code; return; }
     char* end = nullptr; long n = strtol(v, &end, 10);   // fall back to a raw numeric keycode
