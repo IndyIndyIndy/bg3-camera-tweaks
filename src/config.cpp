@@ -26,7 +26,8 @@ Config config_defaults() {
                    /*crosshair_outline*/true, /*tp_invert_yaw*/false, /*fp_invert_yaw*/false,
                    /*tp_fov*/0.0f, /*fp_fov*/55.0f, /*look_smoothing*/0.0f,
                    /*nrm_free_pitch*/true, /*nrm_pitch_key*/17 /* 't' */,
-                   /*free_mouse_key*/58 /* left Option */, /*free_mouse_toggle*/false };
+                   /*free_mouse_key*/58 /* left Option */, /*free_mouse_toggle*/false,
+                   /*free_mouse_wasd_exit*/true };
 }
 
 static void trim(char*& s, char*& end) {
@@ -165,6 +166,7 @@ void config_parse_string(const char* text, Config& cfg) {
                 else if (!strcmp(k, "nrm_pitch_key"))   parse_key(v, cfg.nrm_pitch_key);
                 else if (!strcmp(k, "free_mouse_key"))  parse_key(v, cfg.free_mouse_key);
                 else if (!strcmp(k, "free_mouse_mode"))  cfg.free_mouse_toggle = strcasecmp(v, "toggle") == 0;
+                else if (!strcmp(k, "free_mouse_wasd_exit")) parse_bool(v, cfg.free_mouse_wasd_exit);
                 else if (!strcmp(k, "tp_min_zoom"))     parse_float(v, cfg.tp_min_zoom);
                 else if (!strcmp(k, "tp_max_zoom"))     parse_float(v, cfg.tp_max_zoom);
                 else if (!strcmp(k, "tp_pitch_speed"))  parse_float(v, cfg.tp_pitch_speed);
@@ -309,6 +311,9 @@ Config load_config() {
                 "free_mouse_key = \"option\"   # left Option (⌥), between Control and Command\n"
                 "# How the free-mouse key behaves: \"hold\" (free only while held) or \"toggle\" (tap on/off).\n"
                 "free_mouse_mode = \"hold\"\n"
+                "# Pressing a movement key (WASD) exits free-mouse and re-locks the aim cursor. Handy with\n"
+                "# \"toggle\" so you don't have to tap the key again to walk. true / false.\n"
+                "free_mouse_wasd_exit = true\n"
                 "\n"
                 "\n"
                 "# ============================================================================\n"

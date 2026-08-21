@@ -51,8 +51,8 @@ struct Config {
     // first_person (ego): look + WASD, own model hidden, camera at eye distance.
     float fp_min_zoom;      // fixed min distance; default 0.01
     float fp_max_zoom;      // fixed view distance (small = closer to true eye); default 0.01
-    float fp_pitch_speed;   // vertical-look sensitivity; default 1.0
-    float fp_yaw_speed;     // horizontal-look (turn) speed; default 1.0
+    float fp_pitch_speed;   // vertical-look sensitivity; default 2.0
+    float fp_yaw_speed;     // horizontal-look (turn) speed; default 1.5
     bool  fp_invert_pitch;  // invert vertical look; default false
     bool  fp_hide_model;    // hide the controlled character's own model; default true
     float fp_eye_height;    // additive eye-height raise (world units); default 0.07
@@ -82,6 +82,7 @@ struct Config {
     // move it and click (containers, hotbar); the camera holds while held. Default left Option (58).
     int   free_mouse_key;   // physical keyCode; accepts modifier names (option/control/...) too
     bool  free_mouse_toggle;// free_mouse_mode: false = hold (default), true = toggle (tap on/off)
+    bool  free_mouse_wasd_exit; // exit free-mouse when a movement key is pressed; default true
 };
 
 Config config_defaults();

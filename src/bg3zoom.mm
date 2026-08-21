@@ -20,7 +20,6 @@
 #include <libkern/OSCacheControl.h>
 #include <errno.h>
 #include <unistd.h>
-#include <vector>
 
 namespace bg3zoom {
 
@@ -100,6 +99,7 @@ static bool safe_read(uintptr_t addr, void* out, size_t n) {
 static inline bool approx(float v, float target, float tol) {
     return v > target - tol && v < target + tol;
 }
+static inline float clampf(float v, float lo, float hi) { return v < lo ? lo : (v > hi ? hi : v); }
 
 // Multi-point signature over fields we never write, so it stays valid after our
 // patches and the memory scan can't match unrelated memory:
@@ -301,7 +301,7 @@ static volatile float g_fp_pitch      = 20.0f;  // current driven vertical angle
 static volatile float g_fp_speed = 1.0f, g_fp_yaw_speed = 1.0f; static volatile bool g_fp_invert = false;
 static volatile float g_tp_speed = 1.0f, g_tp_yaw_speed = 1.0f; static volatile bool g_tp_invert = false;
 static volatile float g_tp_view_dist = 3.5f;    // third-person camera distance (≈ tp_max_zoom); pick-ray offset uses it
-static volatile float g_expl_min = 3.5f, g_expl_max = 30.0f;  // last applied exploration min/max zoom
+static volatile float g_expl_min = 3.5f;        // last applied exploration min zoom (for the normal-return pulse)
 static volatile int   g_zoom_pulse = 0;         // frames left of the "zoom out on returning to normal" pulse
 static volatile float g_nrm_return_zoom = 15.0f;  // distance to snap out to when cycling back to normal (0 = off)
 static volatile bool  g_fp_hide_model = true;   // cfg.fp_hide_model (live-toggleable)
@@ -331,6 +331,7 @@ static volatile bool  g_nrm_tilted     = false; // user has tilted → keep hold
 // containers / hotbar) and the camera holds — same as the menu-open cursor-free state, but manual.
 static volatile int   g_free_mouse_key = 58;    // cfg.free_mouse_key (keyCode held; 58 = left Option)
 static volatile bool  g_free_mouse_toggle = false; // cfg.free_mouse_toggle (false = hold, true = toggle)
+static volatile bool  g_free_mouse_wasd_exit = true; // cfg.free_mouse_wasd_exit (WASD re-locks the cursor)
 static volatile bool  g_free_mouse     = false; // free-mouse active (held, or toggled on)
 
 // Mouse/keyboard first-person (captured FPS look). Deltas are accumulated by an NSEvent monitor on
@@ -341,8 +342,8 @@ static volatile bool   g_reticle_want       = false;         // show the crossha
 static volatile bool   g_ctrl_ui_open       = false;         // controller radial/panel open (R2 → open, B → close)
 static volatile bool   g_crosshair          = true;          // show the centre-locked cursor as an aim reticle
 static volatile bool   g_app_active          = true;          // false when the game is not the focused app (alt-tabbed)
-static const float kMouseYawScale   = 0.15f;  // degrees per mouse pixel (× fp_yaw_speed)
-static const float kMousePitchScale = 0.15f;  // degrees per mouse pixel (× fp_pitch_speed)
+static const float kMouseYawScale   = 0.15f;  // degrees per mouse pixel (× the mode's yaw speed)
+static const float kMousePitchScale = 0.15f;  // degrees per mouse pixel (× the mode's pitch speed)
 
 static const uintptr_t kControllerActiveGlobal = 0x108b25d70;  // byte: nonzero = controller is active input
 
@@ -445,43 +446,44 @@ bool apply_value_tweaks(const Config& cfg) {
             lastCount = cnt; lastDefC = cfg.controller_default_mode; lastDefK = cfg.kbm_default_mode;
         }
     }
-    g_fp_speed     = fminf(30.0f, fmaxf(0.05f, cfg.fp_pitch_speed));
-    g_fp_yaw_speed = fminf(10.0f, fmaxf(0.05f, cfg.fp_yaw_speed));
+    g_fp_speed     = clampf(cfg.fp_pitch_speed, 0.05f, 30.0f);
+    g_fp_yaw_speed = clampf(cfg.fp_yaw_speed, 0.05f, 10.0f);
     g_fp_invert    = cfg.fp_invert_pitch;
     g_fp_hide_model = cfg.fp_hide_model;
     g_fp_click_move = cfg.fp_click_move;
     g_tp_click_move = cfg.tp_click_move;
     g_crosshair    = cfg.crosshair;
-    g_tp_speed     = fminf(30.0f, fmaxf(0.05f, cfg.tp_pitch_speed));
-    g_tp_yaw_speed = fminf(10.0f, fmaxf(0.05f, cfg.tp_yaw_speed));
+    g_tp_speed     = clampf(cfg.tp_pitch_speed, 0.05f, 30.0f);
+    g_tp_yaw_speed = clampf(cfg.tp_yaw_speed, 0.05f, 10.0f);
     g_tp_invert    = cfg.tp_invert_pitch;
     g_nrm_return_zoom = cfg.nrm_return_zoom;
     g_nrm_free_pitch = cfg.nrm_free_pitch;
     g_nrm_pitch_key  = cfg.nrm_pitch_key;
     g_free_mouse_key = cfg.free_mouse_key;
     g_free_mouse_toggle = cfg.free_mouse_toggle;
-    g_mouse_sens    = fminf(20.0f, fmaxf(0.05f, cfg.mouse_sensitivity));
-    g_ctrl_look     = fminf(20.0f, fmaxf(0.05f, cfg.controller_look_speed));
-    g_ctrl_deadzone = fminf(0.9f, fmaxf(0.0f, cfg.controller_deadzone));
+    g_free_mouse_wasd_exit = cfg.free_mouse_wasd_exit;
+    g_mouse_sens    = clampf(cfg.mouse_sensitivity, 0.05f, 20.0f);
+    g_ctrl_look     = clampf(cfg.controller_look_speed, 0.05f, 20.0f);
+    g_ctrl_deadzone = clampf(cfg.controller_deadzone, 0.0f, 0.9f);
     g_ctrl_toggle_double = cfg.controller_toggle_double;
     g_zoom_out_hold = cfg.zoom_out_hold > 0 ? cfg.zoom_out_hold : 45;
     g_fp_invert_yaw = cfg.fp_invert_yaw;
     g_tp_invert_yaw = cfg.tp_invert_yaw;
-    g_look_smoothing = fminf(0.95f, fmaxf(0.0f, cfg.look_smoothing));
+    g_look_smoothing = clampf(cfg.look_smoothing, 0.0f, 0.95f);
     // Pitch clamps (clamp to sane bounds; ensure min < max).
-    g_fp_pitch_min = fmaxf(-89.0f, fminf(89.0f, cfg.fp_pitch_min));
-    g_fp_pitch_max = fmaxf(g_fp_pitch_min + 1.0f, fminf(89.0f, cfg.fp_pitch_max));
-    g_tp_pitch_min = fmaxf(-89.0f, fminf(89.0f, cfg.tp_pitch_min));
-    g_tp_pitch_max = fmaxf(g_tp_pitch_min + 1.0f, fminf(89.0f, cfg.tp_pitch_max));
+    g_fp_pitch_min = clampf(cfg.fp_pitch_min, -89.0f, 89.0f);
+    g_fp_pitch_max = clampf(cfg.fp_pitch_max, g_fp_pitch_min + 1.0f, 89.0f);
+    g_tp_pitch_min = clampf(cfg.tp_pitch_min, -89.0f, 89.0f);
+    g_tp_pitch_max = clampf(cfg.tp_pitch_max, g_tp_pitch_min + 1.0f, 89.0f);
     update_crosshair_from_cfg(cfg);   // rebuild the reticle if its look changed
 
     int mode = effective_mode(controller_active(bg3.slide));
 
     // Precompute the exploration action-cam distance/eye-height for first/third person.
-    float fpMax = fminf(50.0f, fmaxf(0.2f, cfg.fp_max_zoom));
-    float fpMin = fminf(fpMax - 0.05f, fmaxf(0.02f, cfg.fp_min_zoom));
-    float tpMax = fminf(50.0f, fmaxf(0.3f, cfg.tp_max_zoom));
-    float tpMin = fminf(tpMax - 0.05f, fmaxf(0.05f, cfg.tp_min_zoom));
+    float fpMax = clampf(cfg.fp_max_zoom, 0.2f, 50.0f);
+    float fpMin = clampf(cfg.fp_min_zoom, 0.02f, fpMax - 0.05f);
+    float tpMax = clampf(cfg.tp_max_zoom, 0.3f, 50.0f);
+    float tpMin = clampf(cfg.tp_min_zoom, 0.05f, tpMax - 0.05f);
     g_tp_view_dist = tpMax;   // for the third-person pick-ray forward offset
     // normal-mode classic tweaks (0/false = keep vanilla).
     float nrmMax   = cfg.nrm_max_zoom > 0.0f ? fminf(200.0f, cfg.nrm_max_zoom) : 0.0f;
@@ -510,7 +512,7 @@ bool apply_value_tweaks(const Config& cfg) {
 
         wrote |= set_field(sub + kMaxZoomOff, mx, "max zoom", kSubblocks[i]);
         if (mn > 0.0f && mn < mx) wrote |= set_field(sub + kMinZoomOff, mn, "min zoom", kSubblocks[i]);
-        if (exploration) { g_expl_min = (mn > 0.0f && mn < mx) ? mn : g_orig[i].minz; g_expl_max = mx; }  // for the normal-mode zoom-out pulse
+        if (exploration) g_expl_min = (mn > 0.0f && mn < mx) ? mn : g_orig[i].minz;  // for the normal-return zoom pulse
         // Pitch curve: only normal-mode flatten writes it; action modes + non-flatten restore vanilla.
         for (size_t j = 0; j < 4; j++)
             wrote |= set_field(sub + kPitchCurveOff[j], flatten ? nrmPitch : g_orig[i].pitch[j], "pitch", kSubblocks[i]);
@@ -915,13 +917,17 @@ static float ease_angle(float applied, float target, float k) {
     while (d < -180.0f) d += 360.0f;
     return applied + d * k;
 }
+// Read the camera's live vertical (pitch) angle clamped to [lo,hi], or `fallback` if unreadable. Used
+// to seed our driven pitch from the current view so engaging a mode (or taking over) doesn't jump.
+static float live_pitch_or(void* gcb, float lo, float hi, float fallback) {
+    float vert = 0;
+    return safe_read((uintptr_t)gcb + kGcbVertOff, &vert, 4) ? clampf(vert, lo, hi) : fallback;
+}
 static void drive_pitch_tick(void* gcb, intptr_t slide) {
     float horiz = 0;
     if (!safe_read((uintptr_t)gcb + kGcbHorizOff, &horiz, 4)) return;  // preserve current heading
     if (g_fp_seed) {  // just engaged: start from the live vertical angle so the view doesn't jump
-        float vert = 0;
-        if (safe_read((uintptr_t)gcb + kGcbVertOff, &vert, 4))
-            g_fp_pitch = fminf(g_pitch_max, fmaxf(g_pitch_min, vert));
+        g_fp_pitch = live_pitch_or(gcb, g_pitch_min, g_pitch_max, g_fp_pitch);
         g_pitch_applied = g_fp_pitch;
         g_fp_seed = false;
     }
@@ -948,9 +954,7 @@ static void drive_mouselook(void* gcb, intptr_t slide) {
     float yaw = 0;
     if (!safe_read((uintptr_t)gcb + kGcbHorizOff, &yaw, 4)) return;
     if (g_fp_seed) {
-        float vert = 0;
-        if (safe_read((uintptr_t)gcb + kGcbVertOff, &vert, 4))
-            g_fp_pitch = fminf(g_pitch_max, fmaxf(g_pitch_min, vert));
+        g_fp_pitch = live_pitch_or(gcb, g_pitch_min, g_pitch_max, g_fp_pitch);
         g_pitch_applied = g_fp_pitch;
         g_yaw_target = yaw; g_yaw_applied = yaw;   // seed smoothing from the live angle
         g_fp_seed = false;
@@ -958,8 +962,8 @@ static void drive_mouselook(void* gcb, intptr_t slide) {
     float ydir = g_look_invert_yaw ? -1.0f : 1.0f;                     // mouse right → turn right (unless inverted)
     g_yaw_target += (float)dx * ydir * g_look_yaw * kMouseYawScale * g_mouse_sens;
     float pdir = g_look_invert ? -1.0f : 1.0f;                         // mouse up → look up
-    g_fp_pitch = fminf(g_pitch_max, fmaxf(g_pitch_min,
-                       g_fp_pitch + (float)dy * pdir * g_look_speed * kMousePitchScale * g_mouse_sens));
+    g_fp_pitch = clampf(g_fp_pitch + (float)dy * pdir * g_look_speed * kMousePitchScale * g_mouse_sens,
+                        g_pitch_min, g_pitch_max);
     float k = look_ease_k();
     g_pitch_applied += (g_fp_pitch - g_pitch_applied) * k;             // smooth (k=1 → instant)
     g_yaw_applied = ease_angle(g_yaw_applied, g_yaw_target, k);
@@ -975,14 +979,13 @@ static void drive_nrm_pitch(void* gcb, intptr_t slide) {
     float horiz = 0;
     if (!safe_read((uintptr_t)gcb + kGcbHorizOff, &horiz, 4)) return;
     if (g_nrm_pitch_seed) {  // start from the live angle so the takeover doesn't jump
-        float vert = 0;
-        if (safe_read((uintptr_t)gcb + kGcbVertOff, &vert, 4)) g_nrm_pitch = fminf(89.0f, fmaxf(1.0f, vert));
+        g_nrm_pitch = live_pitch_or(gcb, 1.0f, 89.0f, g_nrm_pitch);
         g_nrm_pitch_seed = false;
     }
     if (g_nrm_pitch_hold) {
         double dy = g_mouse_dy; g_mouse_dx = 0.0; g_mouse_dy = 0.0;   // only Y tilts; ignore X (keep heading)
         // mouse up (negative dy) → lower pitch = toward the horizon; down → higher = more top-down.
-        g_nrm_pitch = fminf(89.0f, fmaxf(1.0f, g_nrm_pitch + (float)dy * kMousePitchScale * g_mouse_sens));
+        g_nrm_pitch = clampf(g_nrm_pitch + (float)dy * kMousePitchScale * g_mouse_sens, 1.0f, 89.0f);
         g_nrm_tilted = true;
     }
     *(float*)((uintptr_t)gcb + kGcbVertOff) = g_nrm_pitch;
@@ -1014,7 +1017,7 @@ static void set_cursor_intent(int want) {
 }
 
 // Capture: decouple the hardware cursor (so movement only yields look deltas) and lock it to screen
-// centre. Visibility is owned separately by set_cursor_hidden. Restore coupling on release.
+// centre. Visibility is owned separately by set_cursor_intent. Restore coupling on release.
 static void set_mouse_capture(bool on) {
     static bool cur = false;
     if (on && !cur) { CGAssociateMouseAndMouseCursorPosition(false); warp_cursor_center(); }
@@ -1023,7 +1026,7 @@ static void set_mouse_capture(bool on) {
 }
 
 // Controller reticle: no mouse capture, so just keep the OS cursor centred while engaged so the
-// forced crosshair sits at the aim point. Visibility is owned by set_cursor_hidden.
+// forced crosshair sits at the aim point. Visibility is owned by set_cursor_intent.
 static void show_controller_reticle_cursor(bool on) {
     if (on) warp_cursor_center();
 }
@@ -1196,8 +1199,10 @@ static void mouse_input_setup_once() {
                 if (bit) {
                     // Pressing a movement key means no UI panel is open (you can't walk with one up),
                     // so re-lock the aim cursor — this recovers the case where a panel was closed via
-                    // its X icon (a mouse click we can't see), leaving g_open_menu stale.
-                    if (down) { g_wasd |= bit; g_open_menu = 0; } else g_wasd &= ~bit;
+                    // its X icon (a mouse click we can't see), leaving g_open_menu stale. It also exits
+                    // free-mouse (when free_mouse_wasd_exit is on) so you can walk without un-toggling.
+                    if (down) { g_wasd |= bit; g_open_menu = 0; if (g_free_mouse_wasd_exit) g_free_mouse = false; }
+                    else g_wasd &= ~bit;
                     if (g_mouse_capture_want) return nil;  // in FP: consume WASD so BG3 doesn't pan the camera
                 }
             } else if (g_mouse_capture_want) {
@@ -1495,11 +1500,11 @@ static void bg3zoom_init() {
     g_slide = bg3.slide;
     log_line("Host: %s (slide 0x%lx)", bg3.path ? bg3.path : "?", (unsigned long)bg3.slide);
 
-    // First-person hooks — installed unconditionally so first-person can be toggled at runtime
-    // (R3 double-tap). They no-op while first-person is disengaged:
-    //  - input hook suppresses zoom (→ pitch) and scales yaw;
-    //  - camera-bind hook captures the PlayerManager + controlled/camera entities;
-    //  - per-frame camera-update hook drives pitch (SetRotation) and hides the controlled model.
+    // Action-mode hooks — installed unconditionally so first/third-person can be toggled at runtime.
+    // They no-op while a mode is disengaged. In install order below: controller input (zoom→pitch,
+    // yaw scale), camera-bind capture, per-frame drive+model-hide, ESC/pause-menu flag, cursor-hover
+    // self-exclude, pick-ray push-past-self, click-to-move block, dialogue disengage; then the NOP
+    // that frees direct movement for WASD.
     cam_install_detour(kCameraOnInputStatic, cam_entry, &g_cam_gateway);
     cam_install_detour(kSetCameraTargetStatic, pmgr_entry, &g_pmgr_gateway);
     cam_install_detour(kCameraUpdateStatic, camupd_entry, &g_camupd_gateway);
