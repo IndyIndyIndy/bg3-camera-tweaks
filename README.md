@@ -127,7 +127,7 @@ third-person keeps the model and pulls the camera back (`tp_max_zoom`).
 | `*_invert_pitch` | `false`    | `false`    | Invert vertical look.                                            |
 | `*_invert_yaw`   | `false`    | `false`    | Invert horizontal mouse-look.                                    |
 | `*_eye_height`   | `0.15`     | `0.07`     | Raise (+) / lower (−) the eye/camera-target height (world units).|
-| `*_fov`          | `0`        | `55`       | Field of view in degrees (`0` = BG3 default ≈ 55; higher = wider).|
+| `*_fov`          | `0`        | `0`        | Field of view in degrees (`0` = BG3 default; higher = wider).     |
 | `*_click_move`   | `false`    | `false`    | Keep BG3 click-to-move; `false` disables it (you move with WASD).|
 | `*_pitch_min`    | `-60`      | `-60`      | Look-up limit in degrees (more negative = further up).          |
 | `*_pitch_max`    | `75`       | `75`       | Look-down limit in degrees (larger = further down).             |

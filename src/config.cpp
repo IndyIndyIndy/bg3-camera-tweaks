@@ -24,7 +24,7 @@ Config config_defaults() {
                    /*mouse_sensitivity*/1.0f, /*controller_look_speed*/1.0f, /*controller_deadzone*/0.15f,
                    /*controller_toggle_double*/true, /*zoom_out_hold*/45, /*crosshair_opacity*/0.95f,
                    /*crosshair_outline*/true, /*tp_invert_yaw*/false, /*fp_invert_yaw*/false,
-                   /*tp_fov*/0.0f, /*fp_fov*/55.0f, /*look_smoothing*/0.0f,
+                   /*tp_fov*/0.0f, /*fp_fov*/0.0f, /*look_smoothing*/0.0f,
                    /*nrm_free_pitch*/true, /*nrm_pitch_key*/17 /* 't' */,
                    /*free_mouse_key*/58 /* left Option */, /*free_mouse_toggle*/false,
                    /*free_mouse_wasd_exit*/true,
@@ -425,7 +425,7 @@ Config load_config() {
                 "fp_yaw_speed    = 1.5    # how fast turning left/right responds (bigger = faster)\n"
                 "fp_invert_pitch = false  # true = push up to look down (inverted vertical look)\n"
                 "fp_invert_yaw   = false  # true = invert horizontal mouse-look\n"
-                "fp_fov          = 55     # field of view in degrees (0 = leave BG3 default; ~55 is BG3's normal)\n"
+                "fp_fov          = 0      # field of view in degrees (0 = leave BG3 default ≈ 45; higher = wider)\n"
                 "fp_hide_model   = true   # hide your own character model so it doesn't fill the view\n"
                 "fp_eye_height   = 0.07   # raise (+) or lower (-) the eye height, in world units\n"
                 "fp_click_move   = false  # true = keep BG3 click-to-move; false = disable it (you move with WASD)\n"

@@ -71,7 +71,7 @@ struct Config {
     bool  tp_invert_yaw;           // invert horizontal mouse-look in third_person; default false
     bool  fp_invert_yaw;           // invert horizontal mouse-look in first_person; default false
     float tp_fov;                  // field of view in third_person (degrees; 0 = leave BG3 default)
-    float fp_fov;                  // field of view in first_person (degrees; 0 = leave BG3 default); default 55
+    float fp_fov;                  // field of view in first_person (degrees; 0 = leave BG3 default ≈ 45)
     float look_smoothing;          // 0 = instant/raw look (default); higher (→1) = smoother, more lag
 
     // normal-mode manual vertical tilt (BG3's normal camera has no native pitch input; we add one).
