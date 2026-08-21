@@ -333,6 +333,7 @@ static volatile int   g_free_mouse_key = 58;    // cfg.free_mouse_key (keyCode h
 static volatile bool  g_free_mouse_toggle = false; // cfg.free_mouse_toggle (false = hold, true = toggle)
 static volatile bool  g_free_mouse_wasd_exit = true; // cfg.free_mouse_wasd_exit (WASD re-locks the cursor)
 static volatile bool  g_free_mouse     = false; // free-mouse active (held, or toggled on)
+static volatile bool  g_free_mouse_allowed = false; // only settable in a KBM first/third-person mode
 
 // Mouse/keyboard first-person (captured FPS look). Deltas are accumulated by an NSEvent monitor on
 // the main thread and consumed each frame; when engaged we hide+decouple the cursor.
@@ -460,6 +461,10 @@ bool apply_value_tweaks(const Config& cfg) {
     g_nrm_free_pitch = cfg.nrm_free_pitch;
     g_nrm_pitch_key  = cfg.nrm_pitch_key;
     g_free_mouse_key = cfg.free_mouse_key;
+    // Reset the free-mouse state whenever hold/toggle changes (incl. first apply), so a live edit
+    // between "hold" and "toggle" can't leave the cursor stuck free from the previous interpretation.
+    static int lastFmToggle = -1;
+    if (lastFmToggle != (int)cfg.free_mouse_toggle) { g_free_mouse = false; lastFmToggle = (int)cfg.free_mouse_toggle; }
     g_free_mouse_toggle = cfg.free_mouse_toggle;
     g_free_mouse_wasd_exit = cfg.free_mouse_wasd_exit;
     g_mouse_sens    = clampf(cfg.mouse_sensitivity, 0.05f, 20.0f);
@@ -1165,16 +1170,20 @@ static void mouse_input_setup_once() {
                                          : 0;
                 bool nowDown = bit && (mf & bit) != 0;
                 static bool prevMod = false;
-                if (g_free_mouse_toggle) { if (nowDown && !prevMod) g_free_mouse = !g_free_mouse; }
-                else                     { g_free_mouse = nowDown; }
+                if (g_free_mouse_allowed) {   // only in a KBM first/third-person mode
+                    if (g_free_mouse_toggle) { if (nowDown && !prevMod) g_free_mouse = !g_free_mouse; }
+                    else                     g_free_mouse = nowDown;
+                }
                 prevMod = nowDown;
                 return e;
             }
             if (t == NSEventTypeKeyDown || t == NSEventTypeKeyUp) {
                 bool down = (t == NSEventTypeKeyDown);
                 if ((int)e.keyCode == g_free_mouse_key) {   // regular-key free-mouse (swallowed)
-                    if (g_free_mouse_toggle) { if (down && !e.isARepeat) g_free_mouse = !g_free_mouse; }
-                    else                     { g_free_mouse = down; }
+                    if (g_free_mouse_allowed) {
+                        if (g_free_mouse_toggle) { if (down && !e.isARepeat) g_free_mouse = !g_free_mouse; }
+                        else                     { g_free_mouse = down; }
+                    }
                     return nil;
                 }
                 if (g_nrm_free_pitch && (int)e.keyCode == g_nrm_pitch_key) {  // hold-to-tilt (normal mode)
@@ -1325,7 +1334,8 @@ extern "C" void on_camera_update(void* x0, void* x1, void* x2) {
     bool look     = engaged && controllerMode;   // controller stick-look
     bool kbmLook  = engaged && !controllerMode;  // mouse/keyboard captured FPS look
     if (!engaged) g_open_menu = 0;               // panel tracking meaningful while a mode is engaged (either device)
-    if (!kbmLook) g_free_mouse = false;          // free-mouse hold only meaningful during KBM look
+    g_free_mouse_allowed = active && !controllerMode;  // free-mouse only in a KBM first/third-person mode
+    if (!g_free_mouse_allowed) g_free_mouse = false;   // never linger outside a KBM action mode
     // An open UI panel (menu hotkeys) OR the held free-mouse key frees the cursor: no capture/warp/
     // look/WASD, and the camera holds (driven with zero delta below) so you can click containers/hotbar.
     bool kbmCapture = kbmLook && g_open_menu == 0 && !g_free_mouse;
