@@ -210,7 +210,7 @@ camera-config object inside the game.
    captures the originals first, so disabling an option restores vanilla, and it re-reads `config.toml`
    every couple of seconds (this is what makes live editing work and survives level loads).
 3. **Third/first-person** goes beyond config writes — it installs eight small **arm64 inline function
-   hooks** (a detour ported from the BG3HueSync injector) that no-op until a mode is engaged: suppress
+   hooks** (a small arm64 detour) that no-op until a mode is engaged: suppress
    the stick's zoom action (freeing the vertical axis for pitch) and scale yaw; capture the
    PlayerManager + controlled character on every camera bind; per frame drive pitch/yaw via the
    engine's own `SetRotation` and hide the controlled model; track the pause-menu and dialogue flags

@@ -12,7 +12,7 @@ exact device/mode you were in — almost every behaviour is gated on both.
 ## 0. Test environment & conventions
 
 **Prerequisites**
-- BG3 (Apple-Silicon build) launched with the dylib injected (via the mod loader
+- BG3 (Apple-Silicon build) launched with the dylib injected (via a dylib loader
   or `DYLD_INSERT_LIBRARIES`).
 - A save inside a loaded world with a controllable character (not the main menu).
 - Both input devices available for the device-specific tests: mouse + keyboard,

@@ -547,7 +547,7 @@ bool apply_value_tweaks(const Config& cfg) {
     return wrote;
 }
 
-// --- minimal arm64 inline hook (ported from the BG3HueSync injector) -------------------------
+// --- minimal arm64 inline hook ---------------------------------------------------------------
 // Hook target: ecl::CameraSystem::OnInputEvent(EntityRef const&, ls::InputEvent const&) — where
 // input becomes camera actions (zoom/rotate). Member fn: x0=this, x1=&EntityRef, x2=&InputEvent.
 // Static (preferred-base) address from the binary's symbol table.

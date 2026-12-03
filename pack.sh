@@ -1,5 +1,5 @@
 #!/bin/bash
-# Install BG3 Mac Camera Tweaks into the BG3 Mod Loader.
+# Build BG3 Mac Camera Tweaks and optionally install it into the shared BG3Mods folder.
 #   ./pack.sh            build the dylib
 #   ./pack.sh --install  build it and install into ~/Library/Application Support/BG3Mods/BG3MacCameraTweaks/
 # The mod's own config.toml (written by the game on first run) lives in that same folder and is
